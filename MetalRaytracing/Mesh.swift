@@ -62,18 +62,19 @@ struct Mesh {
             return descriptor
         }
     }
-    var geometryDescriptorsMTL4: [MTL4AccelerationStructureGeometryDescriptor] {
-        submeshes.map { submesh in
+    var geometryDescriptorsMTL4: [MTL4AccelerationStructureTriangleGeometryDescriptor] {
+        return submeshes.map { submesh in
             let descriptor = MTL4AccelerationStructureTriangleGeometryDescriptor()
-            let vertexBuffer = mtkMesh.vertexBuffers[0]
-            let vertexAddress = vertexBuffer.buffer.gpuAddress + UInt64(vertexBuffer.offset)
-            descriptor.vertexBuffer = MTL4BufferRange(bufferAddress: vertexAddress, length: UInt64(vertexBuffer.length))
+            // Vertex buffer (position) with offset
+            let vb = mtkMesh.vertexBuffers[0]
+            let vertexAddress = vb.buffer.gpuAddress + UInt64(vb.offset)
+            descriptor.vertexBuffer = MTL4BufferRange(bufferAddress: vertexAddress, length: UInt64(vb.length))
             descriptor.vertexStride = MemoryLayout<SIMD3<Float>>.stride
             descriptor.vertexFormat = .float3
-
-            let indexBuffer = submesh.mtkSubmesh.indexBuffer
-            let indexAddress = indexBuffer.buffer.gpuAddress + UInt64(indexBuffer.offset)
-            descriptor.indexBuffer = MTL4BufferRange(bufferAddress: indexAddress, length: UInt64(indexBuffer.length))
+            // Index buffer with offset
+            let ib = submesh.mtkSubmesh.indexBuffer
+            let indexAddress = ib.buffer.gpuAddress + UInt64(ib.offset)
+            descriptor.indexBuffer = MTL4BufferRange(bufferAddress: indexAddress, length: UInt64(ib.length))
             descriptor.indexType = submesh.mtkSubmesh.indexType
             descriptor.triangleCount = submesh.mtkSubmesh.indexCount / 3
             return descriptor

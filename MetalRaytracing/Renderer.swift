@@ -373,15 +373,87 @@ class Renderer: NSObject {
         // Ensure mesh buffers are resident before building primitive AS
         rebuildResidencySet()
         
-        let primitiveAccelerationStructureDescriptors = scene.models.flatMap(\.meshes).map { mesh -> MTL4PrimitiveAccelerationStructureDescriptor in
-            let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
-            return descriptor
+        // Separate logic for static vs dynamic (skinned) meshes
+        // Skinned meshes must be UNCOMPACTED to allow unrelated rebuilds
+        var accumAllocations: [any MTLAllocation] = []
+         
+        var allMeshes: [Mesh] = []
+        for model in scene.models {
+            allMeshes.append(contentsOf: model.meshes)
+        }
+        
+        self.primitiveAccelerationStructures = allMeshes.map { mesh -> MTLAccelerationStructure in
+             let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+             descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
+             
+             let sizes = device.accelerationStructureSizes(descriptor: descriptor)
+             
+             if mesh.hasSkinning {
+                 // Dynamic: Create exact size, no compaction
+                 let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
+                 asStructure.label = "Prims AS (Dynamic) Mesh"
+                 
+                 // Build immediately
+                 // We need a scratch buffer
+                 let scratch = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+                 
+                 let buildAllocator = device.makeCommandAllocator()!
+                 let buildCommandBuffer = device.makeCommandBuffer()!
+                 buildCommandBuffer.beginCommandBuffer(allocator: buildAllocator)
+                 
+                 let encoder = buildCommandBuffer.makeComputeCommandEncoder()!
+                 
+                 let scratchRange = MTL4BufferRange(bufferAddress: scratch.gpuAddress, length: UInt64(scratch.length))
+                 encoder.build(destinationAccelerationStructure: asStructure, descriptor: descriptor, scratchBuffer: scratchRange)
+                 encoder.endEncoding()
+                 buildCommandBuffer.endCommandBuffer()
+                 
+                 // Commit and wait
+                 let event = device.makeSharedEvent()!
+                 event.signaledValue = 0
+                 commandQueue.commit([buildCommandBuffer])
+                 commandQueue.signalEvent(event, value: 1)
+                 while event.signaledValue != 1 { Thread.sleep(forTimeInterval: 0.001) }
+                 
+                 accumAllocations.append(asStructure)
+                 return asStructure
+             } else {
+                 // Static: Use compaction (via utility, or manually here)
+                 // For simplicity, let's just do UNCOMPACTED for ALL for now to guarantee fix.
+                 let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
+                 asStructure.label = "Prims AS (Static) Mesh"
+                 
+                 let scratch = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+                 
+                 let buildAllocator = device.makeCommandAllocator()!
+                 let buildCommandBuffer = device.makeCommandBuffer()!
+                 buildCommandBuffer.beginCommandBuffer(allocator: buildAllocator)
+                 
+                 let encoder = buildCommandBuffer.makeComputeCommandEncoder()!
+                 
+                 let scratchRange = MTL4BufferRange(bufferAddress: scratch.gpuAddress, length: UInt64(scratch.length))
+                 encoder.build(destinationAccelerationStructure: asStructure, descriptor: descriptor, scratchBuffer: scratchRange)
+                 encoder.endEncoding()
+                 buildCommandBuffer.endCommandBuffer()
+                 
+                 // Commit and wait
+                 let event = device.makeSharedEvent()!
+                 event.signaledValue = 0
+                 commandQueue.commit([buildCommandBuffer])
+                 commandQueue.signalEvent(event, value: 1)
+                 while event.signaledValue != 1 { Thread.sleep(forTimeInterval: 0.001) }
+                 
+                 accumAllocations.append(asStructure)
+                 return asStructure
+             }
+        }
+        
+        if let residencySet = commandQueueResidencySet {
+             residencySet.addAllocations(accumAllocations)
+             residencySet.commit()
         }
 
-        self.primitiveAccelerationStructures = commandQueue.buildCompactedAccelerationStructures(for: primitiveAccelerationStructureDescriptors, residencySet: commandQueueResidencySet)
-
-        var instanceDescriptors = scene.models.flatMap(\.meshes).enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+        var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
             var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
             descriptor.transformationMatrix = .matrix4x4_drop_last_row(mesh.transform)
             descriptor.mask = 0xFF
