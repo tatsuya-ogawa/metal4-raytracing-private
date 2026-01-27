@@ -780,57 +780,93 @@ class Renderer: NSObject {
         }
         computeEncoder.endEncoding()
         
-        // ここをRefitにする必要がある
-        if true {
-            // 3. Rebuild BLAS
-            // MTL4 uses Compute Encoder for AS build
-            guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
-            asEncoder.label = "BLAS Rebuild"
-            
-            var flatIndex = 0
-            var skinnedCursor = 0
-            
-            // Need scratch buffer range
-            func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
-                let rangeLength = length ?? (buffer.length - offset)
-                return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
-            }
-            
-            for model in scene.models {
-                for mesh in model.meshes {
-                    if mesh.hasSkinning {
-                        let destPos = skinnedVertexBuffers[skinnedCursor]
-                        
-                        let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
-                            let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
-                            d.vertexBuffer = MTL4BufferRange(bufferAddress: destPos.gpuAddress, length: UInt64(destPos.length))
-                            d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
-                            d.vertexFormat = .float3
-                            
-                            let ib = submesh.mtkSubmesh.indexBuffer
-                            d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
-                            d.indexType = submesh.mtkSubmesh.indexType
-                            d.triangleCount = submesh.mtkSubmesh.indexCount / 3
-                            return d
-                        }
-                        
-                        let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-                        primitiveDescriptor.geometryDescriptors = descriptors
-                        
-                        let asStructure = primitiveAccelerationStructures[flatIndex]
-                        
-                        // Rebuild using .build on Compute Encoder
-                        asEncoder.build(destinationAccelerationStructure: asStructure,
-                                        descriptor: primitiveDescriptor,
-                                        scratchBuffer: bufferRange(scratchBuffer!))
-                        
-                        skinnedCursor += 1
-                    }
-                    flatIndex += 1
-                }
-            }
-            asEncoder.endEncoding()
+        // 3. Refit BLAS for skinned meshes (faster than rebuild)
+        func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
+            let rangeLength = length ?? (buffer.length - offset)
+            return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
         }
+        
+        func makePrimitiveDescriptor(mesh: Mesh, vertexBuffer: MTLBuffer) -> MTL4PrimitiveAccelerationStructureDescriptor {
+            let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
+                let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
+                d.vertexBuffer = MTL4BufferRange(bufferAddress: vertexBuffer.gpuAddress, length: UInt64(vertexBuffer.length))
+                d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+                d.vertexFormat = .float3
+                
+                let ib = submesh.mtkSubmesh.indexBuffer
+                d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
+                d.indexType = submesh.mtkSubmesh.indexType
+                d.triangleCount = submesh.mtkSubmesh.indexCount / 3
+                return d
+            }
+            
+            let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+            primitiveDescriptor.geometryDescriptors = descriptors
+            return primitiveDescriptor
+        }
+        
+        // Ensure the scratch buffer is large enough for refit.
+        var requiredRefitScratchSize = 0
+        var skinnedCursor = 0
+        for model in scene.models {
+            for mesh in model.meshes where mesh.hasSkinning {
+                let destPos = skinnedVertexBuffers[skinnedCursor]
+                let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
+                let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
+                requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
+                skinnedCursor += 1
+            }
+        }
+        
+        if requiredRefitScratchSize > 0, (scratchBuffer == nil || scratchBuffer!.length < requiredRefitScratchSize) {
+            scratchBuffer = device.makeBuffer(length: requiredRefitScratchSize, options: .storageModePrivate)
+            scratchBuffer?.label = "AS Refit Scratch Buffer"
+            if let scratchBuffer, let residencySet = commandQueueResidencySet {
+                residencySet.addAllocations([scratchBuffer])
+                residencySet.commit()
+            } else {
+                rebuildResidencySet()
+            }
+        }
+        
+        guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
+        asEncoder.label = "BLAS Refit"
+        
+        var flatIndex = 0
+        skinnedCursor = 0
+        
+        for model in scene.models {
+            for mesh in model.meshes {
+                if mesh.hasSkinning {
+                    let destPos = skinnedVertexBuffers[skinnedCursor]
+                    let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
+                    let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
+                    
+                    let scratchRange: MTL4BufferRange
+                    if sizes.refitScratchBufferSize == 0 {
+                        scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+                    } else if let scratchBuffer {
+                        scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+                    } else {
+                        // No scratch buffer available even though one is required; skip refit safely.
+                        flatIndex += 1
+                        skinnedCursor += 1
+                        continue
+                    }
+                    
+                    let asStructure = primitiveAccelerationStructures[flatIndex]
+                    asEncoder.refit(sourceAccelerationStructure: asStructure,
+                                    descriptor: primitiveDescriptor,
+                                    destinationAccelerationStructure: nil,
+                                    scratchBuffer: scratchRange,
+                                    options: [])
+                    
+                    skinnedCursor += 1
+                }
+                flatIndex += 1
+            }
+        }
+        asEncoder.endEncoding()
     }
     @MainActor
     func orbit(deltaX: Float, deltaY: Float) {
