@@ -780,7 +780,7 @@ class Renderer: NSObject {
         }
         computeEncoder.endEncoding()
         
-        // ここを有効にするとGPUメモリアクセスエラー
+        // ここをRefitにする必要がある
         if true {
             // 3. Rebuild BLAS
             // MTL4 uses Compute Encoder for AS build
