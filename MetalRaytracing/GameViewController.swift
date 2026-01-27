@@ -242,6 +242,7 @@ class GameViewController: UIViewController {
     private var viewPresetButton: UIButton?
     private var upscalerControl: UISegmentedControl?
     private var scaleControl: UISegmentedControl?
+    private var exportButton: UIButton?
     
     // UI Elements for visibility toggling
     private var controlsContainer: UIView?
@@ -280,6 +281,20 @@ class GameViewController: UIViewController {
         }
 
         renderer = newRenderer
+        renderer.onSkinnedMeshDumped = { [weak self] urls in
+            guard let self = self, !urls.isEmpty else { return }
+            let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+            if let popover = activity.popoverPresentationController {
+                if let exportButton = self.exportButton {
+                    popover.sourceView = exportButton
+                    popover.sourceRect = exportButton.bounds
+                } else {
+                    popover.sourceView = self.view
+                    popover.sourceRect = self.view.bounds
+                }
+            }
+            self.present(activity, animated: true)
+        }
 
         renderer.mtkView(mtkView, drawableSizeWillChange: mtkView.drawableSize)
 
@@ -415,8 +430,17 @@ class GameViewController: UIViewController {
         hint.text = "Drag: Orbit  Pinch: Zoom"
         hint.font = UIFont.systemFont(ofSize: 11)
         hint.textColor = .secondaryLabel
+        
+        let exportBtn = UIButton(type: .system)
+        exportBtn.setTitle("Export Skinning OBJ", for: .normal)
+        exportBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        exportBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        exportBtn.layer.cornerRadius = 6
+        exportBtn.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.5)
+        exportBtn.addTarget(self, action: #selector(exportSkinnedMeshTapped(_:)), for: .touchUpInside)
+        self.exportButton = exportBtn
 
-        let stack = UIStackView(arrangedSubviews: [title, button, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
+        let stack = UIStackView(arrangedSubviews: [title, button, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, exportBtn, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -552,6 +576,10 @@ class GameViewController: UIViewController {
            let label = container.viewWithTag(997) as? UILabel {
             label.text = "Render Scale: \(labelText)"
         }
+    }
+
+    @objc private func exportSkinnedMeshTapped(_ sender: UIButton) {
+        renderer?.requestSkinnedMeshDump()
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {

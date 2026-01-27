@@ -6,6 +6,7 @@
 //  Updated by Tatsuya Ogawa on 26/01/2026
 //
 
+import Foundation
 import Metal
 import MetalKit
 import MetalFX
@@ -30,6 +31,15 @@ class Renderer: NSObject {
     var jointMatrixBuffers: [MTLBuffer?] = []
     // Persistent per-skinned-mesh uniform buffers (vertexCount)
     var skinningUniformBuffers: [MTLBuffer] = []
+    // Readback buffers for debugging GPU skinning output
+    var skinnedPositionReadbackBuffers: [MTLBuffer] = []
+    var skinnedNormalReadbackBuffers: [MTLBuffer] = []
+    
+    // Debug dump flag
+    private var pendingSkinnedMeshDump = false
+    private var skinnedMeshDumpInFlight = false
+    private var skinnedMeshDumpIndex = 0
+    var onSkinnedMeshDumped: (([URL]) -> Void)?
     
     // Per-mesh skinned buffers. 
     // Key: Mesh identifier (or just simple parallel arrays if efficient)
@@ -323,6 +333,8 @@ class Renderer: NSObject {
         skinnedNormalBuffers.removeAll(keepingCapacity: true)
         skinnedMeshIndices.removeAll(keepingCapacity: true)
         skinningUniformBuffers.removeAll(keepingCapacity: true)
+        skinnedPositionReadbackBuffers.removeAll(keepingCapacity: true)
+        skinnedNormalReadbackBuffers.removeAll(keepingCapacity: true)
         
         for (i, model) in scene.models.enumerated() {
             for mesh in model.meshes {
@@ -337,6 +349,12 @@ class Renderer: NSObject {
                     let nrmBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
                     nrmBuffer.label = "Skinned Normal - model\(i)"
                     
+                    let posReadback = device.makeBuffer(length: posSize, options: .storageModeShared)!
+                    posReadback.label = "Skinned Position Readback - model\(i)"
+                    
+                    let nrmReadback = device.makeBuffer(length: posSize, options: .storageModeShared)!
+                    nrmReadback.label = "Skinned Normal Readback - model\(i)"
+                    
                     var vertexCountU32 = UInt32(vertexCount)
                     let uniformBuffer = device.makeBuffer(bytes: &vertexCountU32,
                                                           length: MemoryLayout<UInt32>.stride,
@@ -349,6 +367,8 @@ class Renderer: NSObject {
                     
                     skinnedVertexBuffers.append(posBuffer)
                     skinnedNormalBuffers.append(nrmBuffer)
+                    skinnedPositionReadbackBuffers.append(posReadback)
+                    skinnedNormalReadbackBuffers.append(nrmReadback)
                     skinningUniformBuffers.append(uniformBuffer)
                     skinnedMeshIndices.append(skinnedMeshIndices.count) // Just tracking existence for now
                 } else {
@@ -718,6 +738,12 @@ class Renderer: NSObject {
         for buffer in skinnedNormalBuffers {
             allocations.append(buffer)
         }
+        for buffer in skinnedPositionReadbackBuffers {
+            allocations.append(buffer)
+        }
+        for buffer in skinnedNormalReadbackBuffers {
+            allocations.append(buffer)
+        }
         for buffer in skinningUniformBuffers {
             allocations.append(buffer)
         }
@@ -742,6 +768,11 @@ class Renderer: NSObject {
     func update(size: CGSize) {
         uniformBufferIndex = (uniformBufferIndex + 1) % maxFramesInFlight
         updateUniforms(size: size)
+    }
+
+    // Debug helper: request a one-shot dump of GPU skinned meshes to OBJ.
+    func requestSkinnedMeshDump() {
+        pendingSkinnedMeshDump = true
     }
     
     enum ViewPreset: Int {
@@ -842,6 +873,33 @@ class Renderer: NSObject {
             }
         }
         computeEncoder.endEncoding()
+        
+        // Debug: copy skinned outputs to shared readback buffers for OBJ dump.
+        if pendingSkinnedMeshDump, !skinnedMeshDumpInFlight {
+            pendingSkinnedMeshDump = false
+            skinnedMeshDumpInFlight = true
+            if let blitEncoder = commandBuffer.makeComputeCommandEncoder() {
+                for i in 0..<min(skinnedVertexBuffers.count, skinnedPositionReadbackBuffers.count) {
+                    let size = min(skinnedVertexBuffers[i].length, skinnedPositionReadbackBuffers[i].length)
+                    blitEncoder.copy(sourceBuffer: skinnedVertexBuffers[i],
+                                     sourceOffset: 0,
+                                     destinationBuffer: skinnedPositionReadbackBuffers[i],
+                                     destinationOffset: 0,
+                                     size: size)
+                }
+                for i in 0..<min(skinnedNormalBuffers.count, skinnedNormalReadbackBuffers.count) {
+                    let size = min(skinnedNormalBuffers[i].length, skinnedNormalReadbackBuffers[i].length)
+                    blitEncoder.copy(sourceBuffer: skinnedNormalBuffers[i],
+                                     sourceOffset: 0,
+                                     destinationBuffer: skinnedNormalReadbackBuffers[i],
+                                     destinationOffset: 0,
+                                     size: size)
+                }
+                blitEncoder.endEncoding()
+            } else {
+                skinnedMeshDumpInFlight = false
+            }
+        }
         
         // 3. Refit BLAS for skinned meshes (faster than rebuild)
         func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
@@ -964,6 +1022,89 @@ class Renderer: NSObject {
                             options: [])
         }
         asEncoder.endEncoding()
+    }
+
+    private func writeSkinnedMeshesOBJ() -> [URL] {
+        guard !skinnedPositionReadbackBuffers.isEmpty else { return [] }
+        var outputURLs: [URL] = []
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SkinnedMeshDumps", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+        } catch {
+            print("Failed to create dump directory: \(error)")
+            return []
+        }
+        
+        var skinnedIndex = 0
+        for (modelIndex, model) in scene.models.enumerated() {
+            for (meshIndex, mesh) in model.meshes.enumerated() {
+                guard mesh.hasSkinning, skinnedIndex < skinnedPositionReadbackBuffers.count, skinnedIndex < skinnedNormalReadbackBuffers.count else {
+                    continue
+                }
+                
+                let vertexCount = mesh.mtkMesh.vertexCount
+                let posPtr = skinnedPositionReadbackBuffers[skinnedIndex].contents().bindMemory(to: SIMD3<Float>.self, capacity: vertexCount)
+                let nrmPtr = skinnedNormalReadbackBuffers[skinnedIndex].contents().bindMemory(to: SIMD3<Float>.self, capacity: vertexCount)
+                
+                var lines: [String] = []
+                lines.append("o model_\(modelIndex)_mesh_\(meshIndex)")
+                
+                for v in 0..<vertexCount {
+                    let p = posPtr[v]
+                    lines.append("v \(p.x) \(p.y) \(p.z)")
+                }
+                for v in 0..<vertexCount {
+                    let n = nrmPtr[v]
+                    lines.append("vn \(n.x) \(n.y) \(n.z)")
+                }
+                
+                for (submeshIndex, submesh) in mesh.submeshes.enumerated() {
+                    lines.append("g submesh_\(submeshIndex)")
+                    let indexBuffer = submesh.mtkSubmesh.indexBuffer
+                    let indexCount = submesh.mtkSubmesh.indexCount
+                    let basePtr = indexBuffer.buffer.contents().advanced(by: indexBuffer.offset)
+                    
+                    switch submesh.mtkSubmesh.indexType {
+                    case .uint16:
+                        let indices = basePtr.bindMemory(to: UInt16.self, capacity: indexCount)
+                        var tri = 0
+                        while tri + 2 < indexCount {
+                            let i0 = Int(indices[tri]) + 1
+                            let i1 = Int(indices[tri + 1]) + 1
+                            let i2 = Int(indices[tri + 2]) + 1
+                            lines.append("f \(i0)//\(i0) \(i1)//\(i1) \(i2)//\(i2)")
+                            tri += 3
+                        }
+                    case .uint32:
+                        let indices = basePtr.bindMemory(to: UInt32.self, capacity: indexCount)
+                        var tri = 0
+                        while tri + 2 < indexCount {
+                            let i0 = Int(indices[tri]) + 1
+                            let i1 = Int(indices[tri + 1]) + 1
+                            let i2 = Int(indices[tri + 2]) + 1
+                            lines.append("f \(i0)//\(i0) \(i1)//\(i1) \(i2)//\(i2)")
+                            tri += 3
+                        }
+                    @unknown default:
+                        break
+                    }
+                }
+                
+                let fileURL = directory.appendingPathComponent("skinned_\(skinnedMeshDumpIndex)_\(modelIndex)_\(meshIndex).obj")
+                do {
+                    let data = lines.joined(separator: "\n")
+                    try data.write(to: fileURL, atomically: true, encoding: .utf8)
+                    print("Wrote skinned OBJ: \(fileURL.path)")
+                    outputURLs.append(fileURL)
+                } catch {
+                    print("Failed to write OBJ: \(error)")
+                }
+                
+                skinnedIndex += 1
+            }
+        }
+        skinnedMeshDumpIndex += 1
+        return outputURLs
     }
     @MainActor
     func orbit(deltaX: Float, deltaY: Float) {
@@ -1091,6 +1232,20 @@ extension Renderer: MTKViewDelegate {
         }
         
         framePresenter.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer)
+        
+        if skinnedMeshDumpInFlight {
+            if endFrameEvent.wait(untilSignaledValue: gpuFrameIndex, timeoutMS: 5000) {
+                let urls = writeSkinnedMeshesOBJ()
+                if !urls.isEmpty {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onSkinnedMeshDumped?(urls)
+                    }
+                }
+            } else {
+                print("Timed out waiting for skinned mesh dump completion.")
+            }
+            skinnedMeshDumpInFlight = false
+        }
         
         gpuFrameIndex += 1
     }
