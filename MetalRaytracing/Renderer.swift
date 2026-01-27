@@ -371,15 +371,75 @@ class Renderer: NSObject {
         // Ensure mesh buffers are resident before building primitive AS
         rebuildResidencySet()
         
-        let primitiveAccelerationStructureDescriptors = scene.models.flatMap(\.meshes).map { mesh -> MTL4PrimitiveAccelerationStructureDescriptor in
+        let allMeshes = scene.models.flatMap(\.meshes)
+        
+        // Separate skinned and non-skinned meshes
+        var staticIndices: [Int] = []
+        var skinnedIndices: [Int] = []
+        
+        for (index, mesh) in allMeshes.enumerated() {
+            if mesh.hasSkinning {
+                skinnedIndices.append(index)
+            } else {
+                staticIndices.append(index)
+            }
+        }
+        
+        // Build compacted AS for static meshes
+        let staticDescriptors = staticIndices.map { index -> MTL4PrimitiveAccelerationStructureDescriptor in
             let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
+            descriptor.geometryDescriptors = allMeshes[index].geometryDescriptorsMTL4
             return descriptor
         }
+        
+        let staticAS = staticDescriptors.isEmpty ? [] : commandQueue.buildCompactedAccelerationStructures(for: staticDescriptors, residencySet: commandQueueResidencySet)
+        
+        // Build UNCOMPACTED AS for skinned meshes (need full size for rebuild)
+        var skinnedAS: [MTLAccelerationStructure] = []
+        for index in skinnedIndices {
+            let mesh = allMeshes[index]
+            let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+            descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
+            
+            // Get required size (not compacted)
+            let sizes = device.accelerationStructureSizes(descriptor: descriptor)
+            let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
+            asStructure.label = "Skinned Primitive AS \(index)"
+            
+            print("Skinned AS \(index): size=\(sizes.accelerationStructureSize) scratchSize=\(sizes.buildScratchBufferSize)")
+            
+            // Build using legacy command queue (simpler residency handling)
+            let legacyDescriptor = MTLPrimitiveAccelerationStructureDescriptor()
+            legacyDescriptor.geometryDescriptors = mesh.geometryDescriptors
+            
+            let scratchSize = device.accelerationStructureSizes(descriptor: legacyDescriptor).buildScratchBufferSize
+            let scratch = device.makeBuffer(length: scratchSize, options: .storageModePrivate)!
+            
+            let cmdBuffer = legacyCommandQueue.makeCommandBuffer()!
+            let encoder = cmdBuffer.makeAccelerationStructureCommandEncoder()!
+            encoder.build(accelerationStructure: asStructure, descriptor: legacyDescriptor, scratchBuffer: scratch, scratchBufferOffset: 0)
+            encoder.endEncoding()
+            cmdBuffer.commit()
+            cmdBuffer.waitUntilCompleted()
+            
+            skinnedAS.append(asStructure)
+        }
+        
+        // Merge back in original order
+        self.primitiveAccelerationStructures = []
+        var staticCursor = 0
+        var skinnedCursor = 0
+        for (index, mesh) in allMeshes.enumerated() {
+            if mesh.hasSkinning {
+                primitiveAccelerationStructures.append(skinnedAS[skinnedCursor])
+                skinnedCursor += 1
+            } else {
+                primitiveAccelerationStructures.append(staticAS[staticCursor])
+                staticCursor += 1
+            }
+        }
 
-        self.primitiveAccelerationStructures = commandQueue.buildCompactedAccelerationStructures(for: primitiveAccelerationStructureDescriptors, residencySet: commandQueueResidencySet)
-
-        var instanceDescriptors = scene.models.flatMap(\.meshes).enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+        var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
             var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
             descriptor.transformationMatrix = .matrix4x4_drop_last_row(mesh.transform)
             descriptor.mask = 0xFF
