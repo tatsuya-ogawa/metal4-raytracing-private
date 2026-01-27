@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		0651580BC0364C7DA3F142A6 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E90E4B2278C8505008FE76D /* AppDelegate.swift */; };
+		09139FC32F2867E200CC8CE3 /* Skinning.metal in Sources */ = {isa = PBXBuildFile; fileRef = 09139FC22F2867E200CC8CE3 /* Skinning.metal */; };
+		09139FC42F2867E200CC8CE3 /* Skinning.metal in Sources */ = {isa = PBXBuildFile; fileRef = 09139FC22F2867E200CC8CE3 /* Skinning.metal */; };
 		19FE4824D30E446ABD8103FE /* AssetResources in Resources */ = {isa = PBXBuildFile; fileRef = 8E90E4D4278C8A6F008FE76D /* AssetResources */; };
 		25A611BA81614E5EB6429F1C /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E90E4B6278C8505008FE76D /* Renderer.swift */; };
 		7738A914C2244005AD51A814 /* Scene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E90E4C8278C853B008FE76D /* Scene.swift */; };
@@ -37,6 +39,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		09139FC22F2867E200CC8CE3 /* Skinning.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Skinning.metal; sourceTree = "<group>"; };
 		8E90E4AF278C8505008FE76D /* MetalRaytracing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MetalRaytracing.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8E90E4B2278C8505008FE76D /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		8E90E4B4278C8505008FE76D /* GameViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameViewController.swift; sourceTree = "<group>"; };
@@ -96,6 +99,7 @@
 		8E90E4B1278C8505008FE76D /* MetalRaytracing */ = {
 			isa = PBXGroup;
 			children = (
+				09139FC22F2867E200CC8CE3 /* Skinning.metal */,
 				8E90E4B2278C8505008FE76D /* AppDelegate.swift */,
 				8E90E4B4278C8505008FE76D /* GameViewController.swift */,
 				8E90E4B6278C8505008FE76D /* Renderer.swift */,
@@ -220,6 +224,7 @@
 				8E90E4D1278C855B008FE76D /* SubMesh.swift in Sources */,
 				8E90E4D3278C8586008FE76D /* Utilities.swift in Sources */,
 				8E90E4C7278C852F008FE76D /* Raytracing.metal in Sources */,
+				09139FC32F2867E200CC8CE3 /* Skinning.metal in Sources */,
 				8E90E4CB278C8542008FE76D /* DragonScene.swift in Sources */,
 				8E90E4CD278C854B008FE76D /* Mesh.swift in Sources */,
 				8E90E4B9278C8505008FE76D /* Shaders.metal in Sources */,
@@ -238,6 +243,7 @@
 				B4470A49650F4FDD82868E4A /* SubMesh.swift in Sources */,
 				B3B323E8CEF6490D9FC0419B /* Utilities.swift in Sources */,
 				A417CB6B4B4741189E73780B /* Raytracing.metal in Sources */,
+				09139FC42F2867E200CC8CE3 /* Skinning.metal in Sources */,
 				77FD211607D24EC9A1D39843 /* DragonScene.swift in Sources */,
 				7D69ADEBDBF94933A87DEDA2 /* Mesh.swift in Sources */,
 				BC535F700E474FC4B70C95C1 /* Shaders.metal in Sources */,
@@ -267,10 +273,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 5M67Q8ZZ53;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -298,10 +305,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 5M67Q8ZZ53;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
