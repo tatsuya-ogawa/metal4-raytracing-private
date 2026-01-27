@@ -358,6 +358,31 @@ class Renderer: NSObject {
             }
         }
         
+        // For skinned meshes, point the normal resource at the skinned normal buffer
+        // (the buffer pointer is stable; only its contents change each frame).
+        var meshIndex = 0
+        var skinnedIndex = 0
+        for model in scene.models {
+            for mesh in model.meshes {
+                if mesh.hasSkinning {
+                    for (submeshIndex, submesh) in mesh.submeshes.enumerated() {
+                        let index = meshIndex * maxSubmeshes + submeshIndex
+                        let offset = resourceStride * index
+                        guard let encoder = device.makeArgumentEncoder(for: submesh.resources) else { continue }
+                        encoder.setArgumentBuffer(resourcesBuffer, offset: offset)
+                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 0)
+                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 1)
+                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 2)
+#if os(macOS)
+                        resourcesBuffer.didModifyRange(offset..<(offset + resourceStride))
+#endif
+                    }
+                    skinnedIndex += 1
+                }
+                meshIndex += 1
+            }
+        }
+        
 #if os(macOS)
         resourcesBuffer.didModifyRange(0..<resourcesBuffer.length)
 #endif
@@ -769,14 +794,22 @@ class Renderer: NSObject {
             for mesh in model.meshes {
                 if mesh.hasSkinning {
                     // Bind Source
-                    skinningTable.setAddress(mesh.vertexBuffer.gpuAddress, index: BufferIndex.restPositions.rawValue)
-                    skinningTable.setAddress(mesh.normalBuffer.gpuAddress, index: BufferIndex.restNormals.rawValue)
+                    let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
+                    let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
+                    skinningTable.setAddress(restPositionsVB.buffer.gpuAddress + UInt64(restPositionsVB.offset),
+                                             index: BufferIndex.restPositions.rawValue)
+                    skinningTable.setAddress(restNormalsVB.buffer.gpuAddress + UInt64(restNormalsVB.offset),
+                                             index: BufferIndex.restNormals.rawValue)
                     
-                    if let vib = mesh.jointIndexBuffer {
-                        skinningTable.setAddress(vib.gpuAddress, index: BufferIndex.jointIndices.rawValue)
+                    if mesh.mtkMesh.vertexBuffers.count > 2 {
+                        let jointIndexVB = mesh.mtkMesh.vertexBuffers[2]
+                        skinningTable.setAddress(jointIndexVB.buffer.gpuAddress + UInt64(jointIndexVB.offset),
+                                                 index: BufferIndex.jointIndices.rawValue)
                     }
-                    if let vwb = mesh.jointWeightBuffer {
-                        skinningTable.setAddress(vwb.gpuAddress, index: BufferIndex.jointWeights.rawValue)
+                    if mesh.mtkMesh.vertexBuffers.count > 3 {
+                        let jointWeightVB = mesh.mtkMesh.vertexBuffers[3]
+                        skinningTable.setAddress(jointWeightVB.buffer.gpuAddress + UInt64(jointWeightVB.offset),
+                                                 index: BufferIndex.jointWeights.rawValue)
                     }
                     
                     // Bind Destination
@@ -835,6 +868,17 @@ class Renderer: NSObject {
             return primitiveDescriptor
         }
         
+        // Prepare TLAS refit descriptor (TLAS bounds depend on BLAS bounds).
+        let instanceRefitDescriptor: MTL4InstanceAccelerationStructureDescriptor? = {
+            guard let instanceDescriptorBuffer else { return nil }
+            let descriptor = MTL4InstanceAccelerationStructureDescriptor()
+            descriptor.instanceCount = scene.models.flatMap(\.meshes).count
+            descriptor.instanceDescriptorType = .indirect
+            descriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceDescriptorBuffer.gpuAddress,
+                                                                 length: UInt64(instanceDescriptorBuffer.length))
+            return descriptor
+        }()
+        
         // Ensure the scratch buffer is large enough for refit.
         var requiredRefitScratchSize = 0
         var skinnedCursor = 0
@@ -846,6 +890,10 @@ class Renderer: NSObject {
                 requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
                 skinnedCursor += 1
             }
+        }
+        if let instanceRefitDescriptor {
+            let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
+            requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
         }
         
         if requiredRefitScratchSize > 0, (scratchBuffer == nil || scratchBuffer!.length < requiredRefitScratchSize) {
@@ -860,7 +908,7 @@ class Renderer: NSObject {
         }
         
         guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
-        asEncoder.label = "BLAS Refit"
+        asEncoder.label = "AS Refit"
         
         var flatIndex = 0
         skinnedCursor = 0
@@ -895,6 +943,25 @@ class Renderer: NSObject {
                 }
                 flatIndex += 1
             }
+        }
+
+        // Refit TLAS as well so its bounds reflect the updated BLAS.
+        if let instanceRefitDescriptor, let instancedAccelarationStructure {
+            let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
+            let scratchRange: MTL4BufferRange
+            if sizes.refitScratchBufferSize == 0 {
+                scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+            } else if let scratchBuffer {
+                scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+            } else {
+                scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+            }
+            
+            asEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+                            descriptor: instanceRefitDescriptor,
+                            destinationAccelerationStructure: nil,
+                            scratchBuffer: scratchRange,
+                            options: [])
         }
         asEncoder.endEncoding()
     }
