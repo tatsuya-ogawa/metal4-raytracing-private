@@ -14,6 +14,7 @@ class DragonScene: Scene {
         self.models = [
             Model(name: "train", position: [-0.3, 0, 0.4], scale: 0.5, on: device),
             Model(name: "dragon", position: [0.3, 0.38, 2.5], rotation: [0, .pi / 2 * 1.2, 0], scale: 1.2, on: device),
+            Model(name: "robot", position: [-1.0, 0.0, 1.0], rotation: [0, 0, 0], scale: 0.05, on: device),
             Model(name: "treefir", position: [0.5, 0, -0.2], scale: 0.7, on: device),
             Model(name: "plane", position: [0, 0, 0], scale: 10, on: device),
             Model(name: "sphere", position: [-1.9, 0.0, 0.3], scale: 1, on: device),

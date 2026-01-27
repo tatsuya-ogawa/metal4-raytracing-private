@@ -11,17 +11,23 @@ struct Mesh {
     let mtkMesh: MTKMesh
     let transform: matrix_float4x4
     let submeshes: [Submesh]
+    let hasSkinning: Bool
     
     var vertexBuffer: MTLBuffer { mtkMesh.vertexBuffers[0].buffer }
     var normalBuffer: MTLBuffer { mtkMesh.vertexBuffers[1].buffer }
     
-    init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, position: SIMD3<Float>, rotation: SIMD3<Float>, scale: Float, on device: MTLDevice) {
+    // Optional skinning buffers
+    var jointIndexBuffer: MTLBuffer? {
+         return mtkMesh.vertexBuffers.count > 2 ? mtkMesh.vertexBuffers[2].buffer : nil
+    }
+    var jointWeightBuffer: MTLBuffer? {
+         return mtkMesh.vertexBuffers.count > 3 ? mtkMesh.vertexBuffers[3].buffer : nil
+    }
+    
+    init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, transform: matrix_float4x4, hasSkinning: Bool, on device: MTLDevice) {
         self.mtkMesh = mtkMesh
-        
-        let rotationMatrix = matrix_float4x4.rotate(rotation)
-        let scaleMatrix = matrix_float4x4.scale(scale)
-        let translationMatrix = matrix_float4x4.translate(position)
-        self.transform = translationMatrix * rotationMatrix * scaleMatrix
+        self.transform = transform
+        self.hasSkinning = hasSkinning
         
         var submeshes: [Submesh] = []
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
@@ -30,6 +36,16 @@ struct Mesh {
         }
 
         self.submeshes = submeshes
+    }
+    
+    // Backward compatibility init (if needed, or just remove)
+    init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, position: SIMD3<Float>, rotation: SIMD3<Float>, scale: Float, on device: MTLDevice) {
+        let rotationMatrix = matrix_float4x4.rotate(rotation)
+        let scaleMatrix = matrix_float4x4.scale(scale)
+        let translationMatrix = matrix_float4x4.translate(position)
+        let transform = translationMatrix * rotationMatrix * scaleMatrix
+        
+        self.init(modelName: modelName, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: transform, hasSkinning: false, on: device)
     }
     
     var resources: [MTLResource] {

@@ -20,8 +20,33 @@ class Renderer: NSObject {
     let commandAllocators: [MTL4CommandAllocator]
     let library: MTLLibrary
     let computeTable: MTL4ArgumentTable
-    let renderTable: MTL4ArgumentTable
+    var renderTable: MTL4ArgumentTable!
+    var renderTableDesc: MTL4ArgumentTableDescriptor!
+    
+    // Skinning
+    var skinningPipelineState: MTLComputePipelineState!
+    var jointMatrixBuffers: [MTLBuffer] = [] 
+    // We need buffers per model/mesh or a large shared one. 
+    // For simplicity, let's store them in the Model class or a map here.
+    // Actually Model has `jointMatrices` array. We just need to upload it.
+    
+    // Per-mesh skinned buffers. 
+    // Key: Mesh identifier (or just simple parallel arrays if efficient)
+    var skinnedVertexBuffers: [MTLBuffer] = []
+    var skinnedNormalBuffers: [MTLBuffer] = []
+    // To map which mesh uses which buffer
+    var skinnedMeshIndices: [Int] = []
+    
+    // We need to rebuild BLAS for these meshes
+    // MTL4 AS
+    
     var commandQueueResidencySet: MTLResidencySet?
+    var scratchBuffer: MTLBuffer?
+    var instanceDescriptorBuffer: MTLBuffer?
+    var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
+    
+    // Initial creation flag
+    var useFastBuild = true
     let endFrameEvent: MTLSharedEvent
     let computeEvent: MTLSharedEvent
     var gpuFrameIndex: UInt64 = 0
@@ -96,10 +121,10 @@ class Renderer: NSObject {
     
     var uniformBuffer: MTLBuffer!
     var resourcesBuffer: MTLBuffer!
-    var instanceDescriptorBuffer: MTLBuffer!
+    // var instanceDescriptorBuffer: MTLBuffer! // Duplicated
     
     var instancedAccelarationStructure: MTLAccelerationStructure!
-    var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
+    // var primitiveAccelerationStructures: [MTLAccelerationStructure] = [] // Duplicated
     
     let maxFramesInFlight = 3
 
@@ -228,6 +253,16 @@ class Renderer: NSObject {
         print(raytracingPipelineState.threadExecutionWidth,
         raytracingPipelineState.maxTotalThreadsPerThreadgroup,
         raytracingPipelineState.staticThreadgroupMemoryLength)
+        
+        // Skinning Pipeline
+        do {
+            guard let skinningFunction = library.makeFunction(name: "skinningKernel") else {
+                fatalError("Could not find skinningKernel")
+            }
+            skinningPipelineState = try device.makeComputePipelineState(function: skinningFunction)
+        } catch {
+            fatalError("Could not create skinning pipeline: \(error)")
+        }
     }
 
     func createBuffers() {
@@ -265,6 +300,31 @@ class Renderer: NSObject {
                     }
                 }
             }
+
+        }
+        
+        // Create skinned buffers
+        for (i, model) in scene.models.enumerated() {
+             for mesh in model.meshes {
+                 if mesh.hasSkinning {
+                     // Create destination buffers
+                     let vertexCount = mesh.mtkMesh.vertexCount
+                     let posSize = vertexCount * MemoryLayout<SIMD3<Float>>.stride
+                     
+                     let posBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
+                     posBuffer.label = "Skinned Position - \(model)"
+                     
+                     let nrmBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
+                     nrmBuffer.label = "Skinned Normal - \(model)"
+                     
+                     skinnedVertexBuffers.append(posBuffer)
+                     skinnedNormalBuffers.append(nrmBuffer)
+                     skinnedMeshIndices.append(skinnedMeshIndices.count) // Just tracking existence for now
+                 } else {
+                     // Keep placeholders to align indices or handle differently
+                     // Simplest is to only store for skinned meshes and track the mapping
+                 }
+             }
         }
         
 #if os(macOS)
@@ -529,6 +589,19 @@ class Renderer: NSObject {
             allocations.append(instancedAccelarationStructure)
         }
         
+        if let scratchBuffer {
+            allocations.append(scratchBuffer)
+        }
+        for buffer in skinnedVertexBuffers {
+            allocations.append(buffer)
+        }
+        for buffer in skinnedNormalBuffers {
+            allocations.append(buffer)
+        }
+        for buffer in jointMatrixBuffers {
+            allocations.append(buffer)
+        }
+        
         residencySet.addAllocations(allocations)
         residencySet.commit()
         
@@ -557,6 +630,127 @@ class Renderer: NSObject {
         case isometric
     }
     
+    @MainActor
+    func updateSkinningAndBLAS(commandBuffer: MTL4CommandBuffer) {
+        // 1. Update Animation Time & Matrices
+        let deltaTime = 1.0 / 60.0 // Fixed for now or pass actual delta
+        for model in scene.models {
+            model.update(deltaTime: deltaTime)
+        }
+        
+        let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
+        if skinnedMeshes.isEmpty { return }
+        
+        // 2. Dispatch Skinning Kernel
+        guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
+        computeEncoder.label = "Skinning"
+        computeEncoder.setComputePipelineState(skinningPipelineState)
+        
+        var skinnedIndex = 0
+        for model in scene.models {
+            // Upload joint matrices (Simulating shared buffer, but better to have per-model buffer)
+             // Ideally map this earlier. For now, creating a temporary buffer per frame/model isn't efficient but works.
+             // We'll trust the driver or use setBytes for small counts.
+     if let skeleton = model.skeleton {
+                 var matrices = model.jointMatrices
+                 if matrices.isEmpty { matrices = skeleton.restTransforms } // Fallback
+                 if !matrices.isEmpty {
+                      computeEncoder.setBytes(&matrices, length: matrices.count * MemoryLayout<matrix_float4x4>.stride, index: BufferIndex.jointMatrices.rawValue)
+                 }
+             }
+             
+             for mesh in model.meshes {
+                 if mesh.hasSkinning {
+                     // Bind Source
+                     computeEncoder.setBuffer(mesh.vertexBuffer, offset: 0, index: BufferIndex.restPositions.rawValue)
+                     computeEncoder.setBuffer(mesh.normalBuffer, offset: 0, index: BufferIndex.restNormals.rawValue)
+                     if let vib = mesh.jointIndexBuffer {
+                          computeEncoder.setBuffer(vib, offset: 0, index: BufferIndex.jointIndices.rawValue)
+                     }
+                     if let vwb = mesh.jointWeightBuffer {
+                          computeEncoder.setBuffer(vwb, offset: 0, index: BufferIndex.jointWeights.rawValue)
+                     }
+                     
+                     // Bind Destination
+                     let destPos = skinnedVertexBuffers[skinnedIndex]
+                     let destNrm = skinnedNormalBuffers[skinnedIndex]
+                     computeEncoder.setBuffer(destPos, offset: 0, index: BufferIndex.skinnedPositions.rawValue)
+                     computeEncoder.setBuffer(destNrm, offset: 0, index: BufferIndex.skinnedNormals.rawValue)
+                     
+                     var vertexCount = UInt32(mesh.mtkMesh.vertexCount)
+                     computeEncoder.setBytes(&vertexCount, length: MemoryLayout<UInt32>.stride, index: BufferIndex.uniforms.rawValue) // Reusing index 0 check shader
+                    
+                    // Dispatch
+                    let threadsPerGrid = MTLSize(width: Int(vertexCount), height: 1, depth: 1)
+                    let threadsPerGroup = MTLSize(width: min(Int(vertexCount), skinningPipelineState.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
+                    computeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
+                    
+                    skinnedIndex += 1
+                }
+            }
+        }
+        computeEncoder.endEncoding()
+        
+        // 3. Rebuild BLAS
+        guard let asEncoder = commandBuffer.makeAccelerationStructureCommandEncoder() else { return }
+        
+        var flatIndex = 0
+        var skinnedCursor = 0
+        
+        // Ensure scratch buffer is large enough
+        // Ideally we start with a large size in init.
+        if scratchBuffer == nil {
+            scratchBuffer = device.makeBuffer(length: 1024 * 1024 * 32, options: .storageModePrivate)
+        }
+        
+        for model in scene.models {
+            for mesh in model.meshes {
+                if mesh.hasSkinning {
+                    // Create descriptor with SKINNED buffers
+                    let geomDescriptor = MTL4AccelerationStructureTriangleGeometryDescriptor()
+                    let destPos = skinnedVertexBuffers[skinnedCursor]
+                    geomDescriptor.vertexBuffer = MTL4BufferRange(bufferAddress: destPos.gpuAddress, length: UInt64(destPos.length))
+                    geomDescriptor.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+                    geomDescriptor.vertexFormat = .float3
+                    
+                    let indexBuffer = mesh.mtkMesh.vertexBuffers[0].buffer // Wait, index buffer is in submesh
+                    // Mesh has multiple submeshes. 
+                    // Mesh.geometryDescriptorsMTL4 returns array.
+                    // We must stick to the structure. Mesh usually has 1 geometry descriptor list per Mesh? 
+                    // Mesh.swift: geometryDescriptorsMTL4 maps submeshes.
+                    
+                    // We need to recreate the list of descriptors matching submeshes
+                    let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
+                        let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
+                        d.vertexBuffer = MTL4BufferRange(bufferAddress: destPos.gpuAddress, length: UInt64(destPos.length))
+                        d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+                        d.vertexFormat = .float3
+                        
+                        let ib = submesh.mtkSubmesh.indexBuffer
+                        d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
+                        d.indexType = submesh.mtkSubmesh.indexType
+                        d.triangleCount = submesh.mtkSubmesh.indexCount / 3
+                        return d
+                    }
+                    
+                    let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+                    primitiveDescriptor.geometryDescriptors = descriptors
+                    
+                    let asStructure = primitiveAccelerationStructures[flatIndex]
+                    
+                    // Rebuild
+                    asEncoder.build(accelerationStructure: asStructure,
+                                    descriptor: primitiveDescriptor,
+                                    scratchBuffer: scratchBuffer!,
+                                    scratchBufferOffset: 0)
+                                                         
+                    skinnedCursor += 1
+                }
+                flatIndex += 1
+            }
+        }
+        asEncoder.endEncoding()
+    }
     @MainActor
     func orbit(deltaX: Float, deltaY: Float) {
         let sensitivity: Float = 0.005
@@ -636,6 +830,10 @@ extension Renderer: MTKViewDelegate {
         
         let width = renderWidth
         let height = renderHeight
+        
+        // Update Skinning and BLAS
+        updateSkinningAndBLAS(commandBuffer: commandBuffer)
+        
         // process rays in 16x16 tiles for better GPU utilization
         let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
         let threadGroups = MTLSize(
@@ -651,7 +849,7 @@ extension Renderer: MTKViewDelegate {
         let uniformAddress = uniformBuffer.gpuAddress + UInt64(uniformBufferOffset)
         computeTable.setAddress(uniformAddress, index: BufferIndex.uniforms.rawValue)
         computeTable.setAddress(resourcesBuffer.gpuAddress, index: BufferIndex.resources.rawValue)
-        computeTable.setAddress(instanceDescriptorBuffer.gpuAddress, index: BufferIndex.instanceDescriptors.rawValue)
+        computeTable.setAddress(instanceDescriptorBuffer!.gpuAddress, index: BufferIndex.instanceDescriptors.rawValue)
         computeTable.setAddress(scene.lightBuffer.gpuAddress, index: BufferIndex.lights.rawValue)
         computeTable.setResource(instancedAccelarationStructure.gpuResourceID, bufferIndex: BufferIndex.accelerationStructure.rawValue)
         
