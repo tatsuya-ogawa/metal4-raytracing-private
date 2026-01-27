@@ -30,6 +30,7 @@ class Model {
         
         // Try loading USDZ first, then OBJ
         var assetURL = Bundle.main.url(forResource: "AssetResources/\(name)", withExtension: "usdz")
+        let isUSDZ = assetURL != nil
         if assetURL == nil {
             assetURL = Bundle.main.url(forResource: "AssetResources/\(name)", withExtension: "obj")
         }
@@ -37,104 +38,111 @@ class Model {
             fatalError("Model \(name) not found")
         }
         
-        let asset = MDLAsset(url: url, vertexDescriptor: nil, bufferAllocator: allocator)
+        // For OBJ files, use the vertex descriptor at load time (original behavior)
+        // For USDZ files, load without descriptor first, then apply later
+        let asset: MDLAsset
+        if isUSDZ {
+            asset = MDLAsset(url: url, vertexDescriptor: nil, bufferAllocator: allocator)
+        } else {
+            // OBJ: Use original loading method with vertex descriptor
+            asset = MDLAsset(url: url, vertexDescriptor: Model.vertexDescriptor, bufferAllocator: allocator)
+        }
         asset.loadTextures()
         
-        // Fix up vertex descriptor for skinning
-        let descriptor = Model.vertexDescriptor
-        
-        // Traverse to find skeleton and animation
-        var foundSkeleton: MDLSkeleton?
-        var foundAnimation: MDLPackedJointAnimation?
-        
-        func traverseAndFind(_ object: MDLObject) {
-            if let skeleton = object as? MDLSkeleton {
-                foundSkeleton = skeleton
-            }
-            if let animation = object as? MDLPackedJointAnimation {
-                foundAnimation = animation
-            }
-            if let mesh = object as? MDLMesh {
-                 // Check components for animation bind
-                if let bind = mesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent {
-                    if foundSkeleton == nil { foundSkeleton = bind.skeleton }
-                    if foundAnimation == nil { foundAnimation = bind.jointAnimation as? MDLPackedJointAnimation }
-                }
-            }
-            for child in object.children.objects {
-                traverseAndFind(child)
-            }
-        }
-        for i in 0..<asset.count {
-            traverseAndFind(asset.object(at: i))
-        }
-        // Also check standalone animations
-        if foundAnimation == nil {
-            for obj in asset.animations.objects {
-                if let anim = obj as? MDLPackedJointAnimation {
-                    foundAnimation = anim
-                    break
-                }
-            }
-        }
-        
-        // Initialize Skeleton
-        if let mdlSkeleton = foundSkeleton {
-            self.skeleton = Skeleton(from: mdlSkeleton)
-        }
-        
-        // Initialize Animation
-        if let mdlAnim = foundAnimation {
-            self.animation = AnimationClip(from: mdlAnim)
-        }
-        
-        // Initialize Meshes
-        // Initialize properties first
+        // Initialize properties
         self.meshes = []
-        // The `skeleton` property is already initialized above based on `foundSkeleton`.
-        // The `animation` property is already initialized above based on `foundAnimation`.
-        // `animations` is not a property of Model.
         self.jointMatrices = []
         
-        // Helper to collect meshes
-        func traverseAndCreateMesh(_ object: MDLObject) {
-            if let mdlMesh = object as? MDLMesh {
-                // Ensure attributes exist
-                if mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeNormal) == nil {
-                    mdlMesh.addNormals(withAttributeNamed: MDLVertexAttributeNormal, creaseThreshold: 0.0)
+        if isUSDZ {
+            // USDZ: Complex loading with skeleton/animation support
+            let descriptor = Model.vertexDescriptor
+            
+            // Traverse to find skeleton and animation
+            var foundSkeleton: MDLSkeleton?
+            var foundAnimation: MDLPackedJointAnimation?
+            
+            func traverseAndFind(_ object: MDLObject) {
+                if let skeleton = object as? MDLSkeleton {
+                    foundSkeleton = skeleton
                 }
-                if mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeTangent) == nil &&
-                   mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeTextureCoordinate) != nil {
-                    mdlMesh.addTangentBasis(forTextureCoordinateAttributeNamed: MDLVertexAttributeTextureCoordinate,
-                                            normalAttributeNamed: MDLVertexAttributeNormal,
-                                            tangentAttributeNamed: MDLVertexAttributeTangent)
+                if let animation = object as? MDLPackedJointAnimation {
+                    foundAnimation = animation
                 }
-                
-                mdlMesh.vertexDescriptor = descriptor
-                
+                if let mesh = object as? MDLMesh {
+                    if let bind = mesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent {
+                        if foundSkeleton == nil { foundSkeleton = bind.skeleton }
+                        if foundAnimation == nil { foundAnimation = bind.jointAnimation as? MDLPackedJointAnimation }
+                    }
+                }
+                for child in object.children.objects {
+                    traverseAndFind(child)
+                }
+            }
+            for i in 0..<asset.count {
+                traverseAndFind(asset.object(at: i))
+            }
+            if foundAnimation == nil {
+                for obj in asset.animations.objects {
+                    if let anim = obj as? MDLPackedJointAnimation {
+                        foundAnimation = anim
+                        break
+                    }
+                }
+            }
+            
+            // Initialize Skeleton
+            if let mdlSkeleton = foundSkeleton {
+                self.skeleton = Skeleton(from: mdlSkeleton)
+            }
+            
+            // Initialize Animation
+            if let mdlAnim = foundAnimation {
+                self.animation = AnimationClip(from: mdlAnim)
+            }
+            
+            // Helper to collect meshes (USDZ)
+            func traverseAndCreateMesh(_ object: MDLObject) {
+                if let mdlMesh = object as? MDLMesh {
+                    if mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeNormal) == nil {
+                        mdlMesh.addNormals(withAttributeNamed: MDLVertexAttributeNormal, creaseThreshold: 0.0)
+                    }
+                    if mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeTangent) == nil &&
+                       mdlMesh.vertexAttributeData(forAttributeNamed: MDLVertexAttributeTextureCoordinate) != nil {
+                        mdlMesh.addTangentBasis(forTextureCoordinateAttributeNamed: MDLVertexAttributeTextureCoordinate,
+                                                normalAttributeNamed: MDLVertexAttributeNormal,
+                                                tangentAttributeNamed: MDLVertexAttributeTangent)
+                    }
+                    
+                    mdlMesh.vertexDescriptor = descriptor
+                    
+                    let mtkMesh = try! MTKMesh(mesh: mdlMesh, device: device)
+                    
+                    var meshSkeletonIdentifier: String? = nil
+                    if let _ = mdlMesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent {
+                        meshSkeletonIdentifier = foundSkeleton?.name
+                    }
+                    
+                    let mesh = Mesh(modelName: name, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: self.worldTransform, hasSkinning: meshSkeletonIdentifier != nil, on: device)
+                    self.meshes.append(mesh)
+                }
+                for child in object.children.objects {
+                    traverseAndCreateMesh(child)
+                }
+            }
+            for i in 0..<asset.count {
+                traverseAndCreateMesh(asset.object(at: i))
+            }
+            
+            update(deltaTime: 0)
+        } else {
+            // OBJ: Simple loading (original behavior)
+            let mdlMeshes = asset.childObjects(of: MDLMesh.self) as! [MDLMesh]
+            
+            self.meshes = mdlMeshes.map { mdlMesh -> Mesh in
                 let mtkMesh = try! MTKMesh(mesh: mdlMesh, device: device)
-                
-                // Check if this mesh is skinned
-                var meshSkeletonIdentifier: String? = nil
-                if let _ = mdlMesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent {
-                    // Ideally we link specific skeleton, but for now assuming single skeleton per model
-                    meshSkeletonIdentifier = foundSkeleton?.name
-                }
-                
-                let mesh = Mesh(modelName: name, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: self.worldTransform, hasSkinning: meshSkeletonIdentifier != nil, on: device)
-                self.meshes.append(mesh)
-            }
-            for child in object.children.objects {
-                traverseAndCreateMesh(child)
+                return Mesh(modelName: name, mdlMesh: mdlMesh, mtkMesh: mtkMesh, position: position, rotation: rotation, scale: scale, on: device)
             }
         }
-        // Traverse
-        for i in 0..<asset.count {
-            traverseAndCreateMesh(asset.object(at: i))
-        }
-        
-        // Initial skinning update
-        update(deltaTime: 0)
     }
     
     func update(deltaTime: TimeInterval) {
