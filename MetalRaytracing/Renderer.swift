@@ -334,6 +334,12 @@ class Renderer: NSObject {
 #if os(macOS)
         resourcesBuffer.didModifyRange(0..<resourcesBuffer.length)
 #endif
+    
+        
+        // Create scratch buffer for AS rebuilds
+        // Size estimation: 32MB should be enough for dynamic updates, but for safety lets go slightly larger or use a heuristic
+        scratchBuffer = device.makeBuffer(length: 1024 * 1024 * 64, options: .storageModePrivate)
+        scratchBuffer?.label = "AS Scractch Buffer"
     }
 
     func createAccelerationStructures() {
@@ -775,7 +781,7 @@ class Renderer: NSObject {
         computeEncoder.endEncoding()
         
         // ここを有効にするとGPUメモリアクセスエラー
-        if false {
+        if true {
             // 3. Rebuild BLAS
             // MTL4 uses Compute Encoder for AS build
             guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
@@ -784,9 +790,6 @@ class Renderer: NSObject {
             var flatIndex = 0
             var skinnedCursor = 0
             
-            if scratchBuffer == nil {
-                scratchBuffer = device.makeBuffer(length: 1024 * 1024 * 32, options: .storageModePrivate)
-            }
             // Need scratch buffer range
             func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
                 let rangeLength = length ?? (buffer.length - offset)
