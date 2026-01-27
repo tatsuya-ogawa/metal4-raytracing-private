@@ -26,10 +26,10 @@ class Renderer: NSObject {
     // Skinning
     var skinningTable: MTL4ArgumentTable!
     var skinningPipelineState: MTLComputePipelineState!
-    var jointMatrixBuffers: [MTLBuffer] = [] 
-    // We need buffers per model/mesh or a large shared one. 
-    // For simplicity, let's store them in the Model class or a map here.
-    // Actually Model has `jointMatrices` array. We just need to upload it.
+    // Persistent per-model joint matrices buffers (retain across frames)
+    var jointMatrixBuffers: [MTLBuffer?] = []
+    // Persistent per-skinned-mesh uniform buffers (vertexCount)
+    var skinningUniformBuffers: [MTLBuffer] = []
     
     // Per-mesh skinned buffers. 
     // Key: Mesh identifier (or just simple parallel arrays if efficient)
@@ -307,28 +307,55 @@ class Renderer: NSObject {
 
         }
         
-        // Create skinned buffers
+        // Create persistent joint matrix buffers per model so they stay alive until GPU completion.
+        jointMatrixBuffers = scene.models.map { model in
+            guard let skeleton = model.skeleton else { return nil }
+            let jointCount = skeleton.restTransforms.count
+            guard jointCount > 0 else { return nil }
+            let length = jointCount * MemoryLayout<matrix_float4x4>.stride
+            let buffer = device.makeBuffer(length: length, options: .storageModeShared)
+            buffer?.label = "Joint Matrices Buffer"
+            return buffer
+        }
+        
+        // Create skinned buffers (and persistent per-mesh uniform buffers)
+        skinnedVertexBuffers.removeAll(keepingCapacity: true)
+        skinnedNormalBuffers.removeAll(keepingCapacity: true)
+        skinnedMeshIndices.removeAll(keepingCapacity: true)
+        skinningUniformBuffers.removeAll(keepingCapacity: true)
+        
         for (i, model) in scene.models.enumerated() {
-             for mesh in model.meshes {
-                 if mesh.hasSkinning {
-                     // Create destination buffers
-                     let vertexCount = mesh.mtkMesh.vertexCount
-                     let posSize = vertexCount * MemoryLayout<SIMD3<Float>>.stride
-                     
-                     let posBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
-                     posBuffer.label = "Skinned Position - \(model)"
-                     
-                     let nrmBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
-                     nrmBuffer.label = "Skinned Normal - \(model)"
-                     
-                     skinnedVertexBuffers.append(posBuffer)
-                     skinnedNormalBuffers.append(nrmBuffer)
-                     skinnedMeshIndices.append(skinnedMeshIndices.count) // Just tracking existence for now
-                 } else {
-                     // Keep placeholders to align indices or handle differently
-                     // Simplest is to only store for skinned meshes and track the mapping
-                 }
-             }
+            for mesh in model.meshes {
+                if mesh.hasSkinning {
+                    // Create destination buffers
+                    let vertexCount = mesh.mtkMesh.vertexCount
+                    let posSize = vertexCount * MemoryLayout<SIMD3<Float>>.stride
+                    
+                    let posBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
+                    posBuffer.label = "Skinned Position - model\(i)"
+                    
+                    let nrmBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
+                    nrmBuffer.label = "Skinned Normal - model\(i)"
+                    
+                    var vertexCountU32 = UInt32(vertexCount)
+                    let uniformBuffer = device.makeBuffer(bytes: &vertexCountU32,
+                                                          length: MemoryLayout<UInt32>.stride,
+                                                          options: .storageModeShared)!
+                    uniformBuffer.label = "Skinning Uniforms - model\(i)"
+                    
+#if os(macOS)
+                    uniformBuffer.didModifyRange(0..<uniformBuffer.length)
+#endif
+                    
+                    skinnedVertexBuffers.append(posBuffer)
+                    skinnedNormalBuffers.append(nrmBuffer)
+                    skinningUniformBuffers.append(uniformBuffer)
+                    skinnedMeshIndices.append(skinnedMeshIndices.count) // Just tracking existence for now
+                } else {
+                    // Keep placeholders to align indices or handle differently
+                    // Simplest is to only store for skinned meshes and track the mapping
+                }
+            }
         }
         
 #if os(macOS)
@@ -411,8 +438,6 @@ class Renderer: NSObject {
             let sizes = device.accelerationStructureSizes(descriptor: descriptor)
             let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
             asStructure.label = "Skinned Primitive AS \(index)"
-            
-            print("Skinned AS \(index): size=\(sizes.accelerationStructureSize) scratchSize=\(sizes.buildScratchBufferSize)")
             
             // Build using legacy command queue (simpler residency handling)
             let legacyDescriptor = MTLPrimitiveAccelerationStructureDescriptor()
@@ -668,8 +693,13 @@ class Renderer: NSObject {
         for buffer in skinnedNormalBuffers {
             allocations.append(buffer)
         }
-        for buffer in jointMatrixBuffers {
+        for buffer in skinningUniformBuffers {
             allocations.append(buffer)
+        }
+        for buffer in jointMatrixBuffers {
+            if let buffer {
+                allocations.append(buffer)
+            }
         }
         
         residencySet.addAllocations(allocations)
@@ -715,27 +745,22 @@ class Renderer: NSObject {
         computeEncoder.setComputePipelineState(skinningPipelineState)
         
         var skinnedIndex = 0
-        for model in scene.models {
+        for (modelIndex, model) in scene.models.enumerated() {
             if let skeleton = model.skeleton {
                 var matrices = model.jointMatrices
                 if matrices.isEmpty { matrices = skeleton.restTransforms }
-                if !matrices.isEmpty {
-                    // Using setBytes on table might not be supported directly, usually setAddress + buffer
-                    // But for small data bytes?
-                    // The error said `setBytes` on ENCODER is missing.
-                    // Does `computeTable.setBytes` exist? Probably not.
-                    // We must use a buffer for matrices.
-                    // Assuming `model.jointMatrices` can be uploaded to a temporary buffer?
-                    // But effectively we can just point to the pointer?
-                    // Since we are inside frame, we should probably setBytes to a dynamic buffer?
-                    // Wait, `MTL4ArgumentTable` has `setBuffer`.
-                    
-                    // For now, let's assume we can set bytes on Encoder? NO, error 641 said NO.
-                    // We MUST setBytes via setBytes(..., index: ...) on encoder? NO, error said NO.
-                    // So we must use a buffer.
-                    // Let's create a temporary buffer for matrices.
-                    let matrixSize = matrices.count * MemoryLayout<matrix_float4x4>.stride
-                    if let matrixBuffer = device.makeBuffer(bytes: matrices, length: matrixSize, options: .storageModeShared) {
+                if !matrices.isEmpty, let matrixBuffer = jointMatrixBuffers.indices.contains(modelIndex) ? jointMatrixBuffers[modelIndex] : nil {
+                    let stride = MemoryLayout<matrix_float4x4>.stride
+                    let jointCapacity = matrixBuffer.length / stride
+                    let jointCount = min(matrices.count, jointCapacity)
+                    if jointCount > 0 {
+                        let dst = matrixBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: jointCount)
+                        for i in 0..<jointCount {
+                            dst[i] = matrices[i]
+                        }
+#if os(macOS)
+                        matrixBuffer.didModifyRange(0..<(jointCount * stride))
+#endif
                         skinningTable.setAddress(matrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
                     }
                 }
@@ -760,16 +785,21 @@ class Renderer: NSObject {
                     skinningTable.setAddress(destPos.gpuAddress, index: BufferIndex.skinnedPositions.rawValue)
                     skinningTable.setAddress(destNrm.gpuAddress, index: BufferIndex.skinnedNormals.rawValue)
                     
-                    var vertexCount = UInt32(mesh.mtkMesh.vertexCount)
-                    // Uniforms via buffer
-                    if let uniformBuffer = device.makeBuffer(bytes: &vertexCount, length: MemoryLayout<UInt32>.stride, options: .storageModeShared) {
-                        skinningTable.setAddress(uniformBuffer.gpuAddress, index: BufferIndex.uniforms.rawValue)
+                    // Uniforms via persistent buffer (avoid lifetime issues)
+                    if skinnedIndex < skinningUniformBuffers.count {
+                        skinningTable.setAddress(skinningUniformBuffers[skinnedIndex].gpuAddress, index: BufferIndex.uniforms.rawValue)
+                    } else {
+                        var vertexCount = UInt32(mesh.mtkMesh.vertexCount)
+                        if let uniformBuffer = device.makeBuffer(bytes: &vertexCount, length: MemoryLayout<UInt32>.stride, options: .storageModeShared) {
+                            skinningTable.setAddress(uniformBuffer.gpuAddress, index: BufferIndex.uniforms.rawValue)
+                        }
                     }
                     
                     // Bind Table
                     computeEncoder.setArgumentTable(skinningTable)
                     
                     // Dispatch
+                    let vertexCount = mesh.mtkMesh.vertexCount
                     let threadsPerGrid = MTLSize(width: Int(vertexCount), height: 1, depth: 1)
                     let threadsPerGroup = MTLSize(width: min(Int(vertexCount), skinningPipelineState.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
                     computeEncoder.dispatchThreads(threadsPerGrid: threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
