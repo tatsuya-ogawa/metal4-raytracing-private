@@ -42,6 +42,15 @@ typedef NS_ENUM(NSInteger, BufferIndex)
     BufferIndexInstances                        = 7,
     BufferIndexAccelerationStructure            = 8,
     BufferIndexInstanceDescriptors              = 9,
+    
+    // Skinning
+    BufferIndexRestPositions                    = 10,
+    BufferIndexRestNormals                      = 11,
+    BufferIndexJointIndices                     = 12,
+    BufferIndexJointWeights                     = 13,
+    BufferIndexJointMatrices                    = 14,
+    BufferIndexSkinnedPositions                 = 15,
+    BufferIndexSkinnedNormals                   = 16
 };
 
 typedef NS_ENUM(NSInteger, TextureIndex)
@@ -57,6 +66,9 @@ typedef NS_ENUM(NSInteger, VertexAttribute)
 {
     VertexAttributePosition  = 0,
     VertexAttributeTexcoord  = 1,
+    VertexAttributeNormal    = 2,
+    VertexAttributeJointIndices = 3,
+    VertexAttributeJointWeights = 4
 };
 
 struct Camera {
