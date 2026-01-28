@@ -74,6 +74,88 @@ private enum SkinningDebug {
         return Array(UnsafeBufferPointer(start: pointer, count: safeCount))
     }
 
+    static func readIndexBuffer(buffer: MTLBuffer, offset: Int, count: Int, indexType: MTLIndexType) -> [UInt32] {
+        guard buffer.storageMode != .private else { return [] }
+        switch indexType {
+        case .uint16:
+            let stride = MemoryLayout<UInt16>.stride
+            let available = max(0, (buffer.length - offset) / stride)
+            let safeCount = min(count, available)
+            guard safeCount > 0 else { return [] }
+            let pointer = buffer.contents().advanced(by: offset).bindMemory(to: UInt16.self, capacity: safeCount)
+            var indices: [UInt32] = []
+            indices.reserveCapacity(safeCount)
+            for i in 0..<safeCount {
+                indices.append(UInt32(pointer[i]))
+            }
+            return indices
+        case .uint32:
+            let stride = MemoryLayout<UInt32>.stride
+            let available = max(0, (buffer.length - offset) / stride)
+            let safeCount = min(count, available)
+            guard safeCount > 0 else { return [] }
+            let pointer = buffer.contents().advanced(by: offset).bindMemory(to: UInt32.self, capacity: safeCount)
+            return Array(UnsafeBufferPointer(start: pointer, count: safeCount))
+        @unknown default:
+            return []
+        }
+    }
+
+    static func exportOBJ(modelIndex: Int,
+                          meshIndex: Int,
+                          mesh: Mesh,
+                          positions: [SIMD3<Float>],
+                          normals: [SIMD3<Float>],
+                          to directoryURL: URL) {
+        let fileURL = directoryURL.appendingPathComponent("skinning_cpu_model\(modelIndex)_mesh\(meshIndex).obj")
+        var output = "# Skinning CPU export\n"
+
+        output.reserveCapacity(max(positions.count, normals.count) * 64)
+
+        for p in positions {
+            output.append("v \(p.x) \(p.y) \(p.z)\n")
+        }
+        let hasNormals = normals.count == positions.count
+        if hasNormals {
+            for n in normals {
+                output.append("vn \(n.x) \(n.y) \(n.z)\n")
+            }
+        }
+
+        var wroteFaces = false
+        for submesh in mesh.mtkMesh.submeshes {
+            let indices = readIndexBuffer(buffer: submesh.indexBuffer.buffer,
+                                          offset: submesh.indexBuffer.offset,
+                                          count: submesh.indexCount,
+                                          indexType: submesh.indexType)
+            guard !indices.isEmpty else { continue }
+            wroteFaces = true
+            var i = 0
+            while i + 2 < indices.count {
+                let i0 = Int(indices[i]) + 1
+                let i1 = Int(indices[i + 1]) + 1
+                let i2 = Int(indices[i + 2]) + 1
+                if hasNormals {
+                    output.append("f \(i0)//\(i0) \(i1)//\(i1) \(i2)//\(i2)\n")
+                } else {
+                    output.append("f \(i0) \(i1) \(i2)\n")
+                }
+                i += 3
+            }
+        }
+
+        if !wroteFaces {
+            output.append("# No index data available for faces\n")
+        }
+
+        do {
+            try output.write(to: fileURL, atomically: true, encoding: .utf8)
+            print("Exported CPU skinning OBJ: \(fileURL.path)")
+        } catch {
+            print("Failed to export OBJ for model \(modelIndex) mesh \(meshIndex): \(error)")
+        }
+    }
+
     static func countZeroVectors(_ values: [SIMD3<Float>], epsilon: Float) -> Int {
         var count = 0
         for v in values {
@@ -106,7 +188,7 @@ private enum SkinningDebug {
 }
 
 extension Renderer {
-    func runSkinningDebugTests(epsilon: Float = 0.001, logLimit: Int = 5) {
+    func runSkinningDebugTests(epsilon: Float = 0.001, logLimit: Int = 5, exportDirectory: URL? = nil) {
         print("=== Skinning Debug Tests ===")
 
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
@@ -310,6 +392,14 @@ extension Renderer {
 
         var jointMatrixCache: [Int: [matrix_float4x4]] = [:]
 
+        if let exportDirectory {
+            do {
+                try FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
+            } catch {
+                print("Failed to create export directory: \(exportDirectory.path) error: \(error)")
+            }
+        }
+
         for debugMesh in debugMeshes {
             let mesh = debugMesh.mesh
             let vertexCount = mesh.mtkMesh.vertexCount
@@ -361,6 +451,15 @@ extension Renderer {
                                                       jointWeights: jointWeights,
                                                       jointMatrices: matrices)
 
+            if let exportDirectory {
+                SkinningDebug.exportOBJ(modelIndex: debugMesh.modelIndex,
+                                        meshIndex: debugMesh.meshIndex,
+                                        mesh: mesh,
+                                        positions: cpuResult.positions,
+                                        normals: cpuResult.normals,
+                                        to: exportDirectory)
+            }
+
             let gpuPositions: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: debugMesh.positionBuffer, offset: 0, count: vertexCount)
             let gpuNormals: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: debugMesh.normalBuffer, offset: 0, count: vertexCount)
 
@@ -409,5 +508,13 @@ extension Renderer {
         }
 
         print("=== Skinning Debug Tests Done ===")
+    }
+
+    @discardableResult
+    func runSkinningDebugTestsExportingToTmp(epsilon: Float = 0.001, logLimit: Int = 5) -> URL? {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("skinning_cpu_export_\(UUID().uuidString)", isDirectory: true)
+        runSkinningDebugTests(epsilon: epsilon, logLimit: logLimit, exportDirectory: tmpDir)
+        return tmpDir
     }
 }
