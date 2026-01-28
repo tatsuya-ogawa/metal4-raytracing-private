@@ -9,6 +9,7 @@
 import Metal
 import MetalKit
 import MetalFX
+import QuartzCore
 import simd
 
 class Renderer: NSObject {
@@ -37,6 +38,10 @@ class Renderer: NSObject {
     var skinnedNormalBuffers: [MTLBuffer] = []
     // To map which mesh uses which buffer
     var skinnedMeshIndices: [Int] = []
+
+    // Throttle skinning/BLAS updates to a fixed interval.
+    private let skinningDeltaTime: Double =1.0 / 60.0
+    private var lastSkinningUpdateTime: Double = 0
     
     // We need to rebuild BLAS for these meshes
     // MTL4 AS
@@ -892,7 +897,16 @@ class Renderer: NSObject {
 
     func updateSkinningAndBLAS(commandBuffer: MTL4CommandBuffer) {
         // 1. Update Animation Time & Matrices
-        let deltaTime = 1.0 / 60.0 // Fixed for now or pass actual delta
+        let now = CACurrentMediaTime()
+        if lastSkinningUpdateTime == 0 {
+            // Force an update on the first call.
+            lastSkinningUpdateTime = now - skinningDeltaTime
+        }
+        let elapsed = now - lastSkinningUpdateTime
+        guard elapsed >= skinningDeltaTime else { return }
+        let steps = Int(elapsed / skinningDeltaTime)
+        let deltaTime = skinningDeltaTime * Double(steps)
+        lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
         for model in scene.models {
             model.update(deltaTime: deltaTime)
         }
