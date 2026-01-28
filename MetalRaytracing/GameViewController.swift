@@ -324,8 +324,6 @@ class GameViewController: UIViewController {
 //            print("CPU skinning export dir:", exportURL.path)
 //        }
         mtkView.delegate = renderer
-
-        mtkView.delegate = renderer
         
         setupGestures()
         setupControls()
