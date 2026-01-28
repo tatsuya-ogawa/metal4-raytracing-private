@@ -16,7 +16,7 @@ struct MeshSkinningInfo {
 
 struct Mesh {
     let mtkMesh: MTKMesh
-    let transform: matrix_float4x4
+    var transform: matrix_float4x4
     let submeshes: [Submesh]
     let hasSkinning: Bool
     let skinning: MeshSkinningInfo?

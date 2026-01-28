@@ -57,6 +57,9 @@ class Renderer: NSObject {
     
     var scene: Scene
     
+
+
+    
     var raytracingPipelineState: MTLComputePipelineState!
     var renderPipelineState: MTLRenderPipelineState!
         
@@ -206,6 +209,11 @@ class Renderer: NSObject {
         }else{
             self.framePresenter = LegacyFramePresenter(renderer: LecacyUpScaleRenderer(device: device, library: library, endFrameEvent: endFrameEvent)!, commandQueue: self.commandQueue)
         }
+        
+        // Set player model index if needed, e.g. find "Dragon" or just 0
+//        if !scene.models.isEmpty {
+//            playerModelIndex = 0 // Control the first model
+//        }
         
         if canUseMTL4AccelerationStructures(device: device){
             createMTL4AccelerationStructures()
@@ -780,10 +788,20 @@ class Renderer: NSObject {
     }
     
     func update(size: CGSize) {
+        // isSceneDirty handled in updateSkinningAndBLAS now, or we can trigger it differently
+        // But updateSkinningAndBLAS is likely called in draw(). 
+        // Let's ensure frameIndex is reset if dirty here if needed, or leave it to updateSkinningAndBLAS.
+        // Actually, updateSkinningAndBLAS is called later. 
+        // Just remove the explicit updateAccelerationStructures call.
+
         uniformBufferIndex = (uniformBufferIndex + 1) % maxFramesInFlight
         updateUniforms(size: size)
     }
     
+
+    
+
+
     enum ViewPreset: Int {
         case free = 0
         case front
@@ -903,10 +921,20 @@ class Renderer: NSObject {
             lastSkinningUpdateTime = now - skinningDeltaTime
         }
         let elapsed = now - lastSkinningUpdateTime
-        guard elapsed >= skinningDeltaTime else { return }
+        guard elapsed >= skinningDeltaTime || scene.isDirty else { return }
+        
+        // Reset dirty flag if we proceeding
+        if scene.isDirty {
+            scene.isDirty = false
+            // Reset accumulation
+            frameIndex = 0
+        }
+        
         let steps = Int(elapsed / skinningDeltaTime)
         let deltaTime = skinningDeltaTime * Double(steps)
-        lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
+        if steps > 0 {
+             lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
+        }
         var didAdvanceAnimation = false
         for model in scene.models {
             model.update(deltaTime: deltaTime)
@@ -920,24 +948,54 @@ class Renderer: NSObject {
         }
         
         // Debug: Print animation time for first skinned model
-        #if DEBUG
-//        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
-//            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
-//        }
-        #endif
+
+        
+        // 1.5 Update Instance Descriptor Buffer (TLAS instances) with new transforms
+        if let instanceDescriptorBuffer {
+            let allMeshes = scene.models.flatMap(\.meshes)
+             if canUseMTL4AccelerationStructures(device: device) {
+                 var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+                    var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
+                    descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
+                    descriptor.mask = 0xFF
+                    descriptor.options = []
+                    descriptor.intersectionFunctionTableOffset = 0
+                    descriptor.userID = 0
+                    descriptor.accelerationStructureID = primitiveAccelerationStructures[index].gpuResourceID
+                    return descriptor
+                }
+                instanceDescriptorBuffer.contents().copyMemory(from: &instanceDescriptors, byteCount: instanceDescriptors.count * MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
+            } else {
+                 var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+                    var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
+                    descriptor.accelerationStructureID = primitiveAccelerationStructures[index].gpuResourceID
+                    descriptor.mask = 0xFF
+                    descriptor.options = []
+                    descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
+                    return descriptor
+                }
+                instanceDescriptorBuffer.contents().copyMemory(from: &instanceDescriptors, byteCount: instanceDescriptors.count * MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
+            }
+            #if os(macOS)
+            instanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
+            #endif
+        }
                 
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
-        guard !skinnedMeshes.isEmpty else { return }
+        // guard !skinnedMeshes.isEmpty else { return } // REMOVED GUARD
         
         guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
         computeEncoder.label = "Skinning + AS Refit"
         
         // --- Skinning Pass (using shared helper) ---
-        dispatchSkinning(computeEncoder: computeEncoder)
+        if !skinnedMeshes.isEmpty {
+            dispatchSkinning(computeEncoder: computeEncoder)
+        }
         
         // Barrier to ensure skinning dispatch writes are visible to AS refit
         // Using intra-pass barrier: wait for dispatch stage to complete before AS operations
+
 //        computeEncoder.barrier(afterEncoderStages: .dispatch,
 //                               beforeEncoderStages: .accelerationStructure,
 //                               visibilityOptions: .device)

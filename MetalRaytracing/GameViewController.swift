@@ -17,6 +17,7 @@ class GameViewController: NSViewController {
     private var viewPresetPopup: NSPopUpButton?
     private var upscalerControl: NSSegmentedControl?
     private var scaleControl: NSPopUpButton?
+    var playerModelIndex: Int = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -206,10 +207,35 @@ class GameViewController: NSViewController {
         renderer.renderScale = scale
     }
     
+    override var acceptsFirstResponder: Bool { return true }
+    
     override func keyDown(with event: NSEvent) {
-        // "m" key handling removed as it doesn't map cleanly to 3-state logic anymore, or could cycle.
-        // For now, removing to be safe and consistent with UI.
-        super.keyDown(with: event)
+        guard let renderer = renderer else { return }
+        
+        // Movement speed
+        let speed: Float = 0.5
+        let rotationSpeed: Float = 0.1
+        
+        switch event.keyCode {
+        case 13: // W
+            renderer.scene.moveModel(index: playerModelIndex, forward: speed, right: 0)
+        case 1: // S
+            renderer.scene.moveModel(index: playerModelIndex, forward: -speed, right: 0)
+        case 0: // A
+            renderer.scene.moveModel(index: playerModelIndex, forward: 0, right: -speed)
+        case 2: // D
+            renderer.scene.moveModel(index: playerModelIndex, forward: 0, right: speed)
+        case 123: // Left Arrow
+            renderer.scene.rotateModel(index: playerModelIndex, angle: rotationSpeed)
+        case 124: // Right Arrow
+            renderer.scene.rotateModel(index: playerModelIndex, angle: -rotationSpeed)
+        case 126: // Up Arrow
+             renderer.scene.moveModel(index: playerModelIndex, forward: speed, right: 0)
+        case 125: // Down Arrow
+             renderer.scene.moveModel(index: playerModelIndex, forward: -speed, right: 0)
+        default:
+            super.keyDown(with: event)
+        }
     }
     
     @objc private func handlePan(_ gesture: NSPanGestureRecognizer) {
@@ -239,6 +265,7 @@ class GameViewController: UIViewController {
 
     var renderer: Renderer!
     var mtkView: MTKView!
+    var playerModelIndex: Int = 0
     private var viewPresetButton: UIButton?
     private var upscalerControl: UISegmentedControl?
     private var scaleControl: UISegmentedControl?
@@ -252,7 +279,7 @@ class GameViewController: UIViewController {
         mtkView.isMultipleTouchEnabled = true
         view = mtkView
     }
-
+    
     override func viewDidLoad() {
         super.viewDidLoad()
 

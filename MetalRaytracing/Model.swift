@@ -20,7 +20,15 @@ class Model {
     // Skinning state
     var jointMatrices: [matrix_float4x4] = []
     
+    var position: SIMD3<Float>
+    var rotation: SIMD3<Float>
+    var scale: Float
+    
     init(name: String, position: SIMD3<Float>, rotation: SIMD3<Float> = [0, 0, 0], scale: Float, on device: MTLDevice) {
+        self.position = position
+        self.rotation = rotation
+        self.scale = scale
+        
         let rotationMatrix = matrix_float4x4.rotate(rotation)
         let scaleMatrix = matrix_float4x4.scale(scale)
         let translationMatrix = matrix_float4x4.translate(position)
@@ -216,6 +224,42 @@ class Model {
         
         // Compute skinning matrices (Global * InverseBind)
         jointMatrices = zip(globalTransforms, skeleton.inverseBindTransforms).map { $0 * $1 }
+    }
+    
+    func updateTransform() {
+        let rotationMatrix = matrix_float4x4.rotate(rotation)
+        let scaleMatrix = matrix_float4x4.scale(scale)
+        let translationMatrix = matrix_float4x4.translate(position)
+        self.worldTransform = translationMatrix * rotationMatrix * scaleMatrix
+        
+        for i in 0..<meshes.count {
+            meshes[i].transform = self.worldTransform
+        }
+    }
+    
+    // Movement helpers
+    func forward(direction: Float) {
+        let rotationMatrix = matrix_float4x4.rotate(rotation)
+        // Assuming -Z is forward in local space, or standard conventions
+        // Let's assume standard OpenGL/Metal: +Y up, -Z forward, +X right
+        let forwardVector = SIMD3<Float>(0, 0, -1)
+        let localForward = simd_make_float3(rotationMatrix * simd_make_float4(forwardVector.x, forwardVector.y, forwardVector.z, 0))
+        
+        position += normalize(localForward) * direction
+        updateTransform()
+    }
+    
+    func strafe(direction: Float) {
+        let rotationMatrix = matrix_float4x4.rotate(rotation)
+        let rightVector = SIMD3<Float>(1, 0, 0)
+        let localRight = simd_make_float3(rotationMatrix * simd_make_float4(rightVector.x, rightVector.y, rightVector.z, 0))
+        position += normalize(localRight) * direction
+        updateTransform()
+    }
+
+    func rotateY(angle: Float) {
+        rotation.y += angle
+        updateTransform()
     }
     
     static var vertexDescriptor: MDLVertexDescriptor = {

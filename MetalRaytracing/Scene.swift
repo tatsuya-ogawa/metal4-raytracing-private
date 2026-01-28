@@ -18,7 +18,35 @@ class Scene {
     var cameraFovDegrees: Float
 
     var lights: [Light]
+
     var lightBuffer: MTLBuffer
+    
+    var isDirty: Bool = false
+    
+    func moveModel(index: Int, forward: Float, right: Float) {
+        guard index < models.count else { return }
+        let model = models[index]
+        var changed = false
+        if forward != 0 {
+            model.forward(direction: forward)
+            changed = true
+        }
+        if right != 0 {
+            model.strafe(direction: right)
+            changed = true
+        }
+        if changed {
+            isDirty = true
+        }
+    }
+    
+    func rotateModel(index: Int, angle: Float) {
+        guard index < models.count else { return }
+        if angle != 0 {
+            models[index].rotateY(angle: angle)
+            isDirty = true
+        }
+    }
     
     init(size: CGSize, device: MTLDevice) {
         self.camera = Scene.setupCamera(size: size)
