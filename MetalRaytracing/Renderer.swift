@@ -710,6 +710,12 @@ class Renderer: NSObject {
             for mesh in model.meshes {
                 allocations.append(mesh.vertexBuffer)
                 allocations.append(mesh.normalBuffer)
+                if let jointIndexBuffer = mesh.jointIndexBuffer {
+                    allocations.append(jointIndexBuffer)
+                }
+                if let jointWeightBuffer = mesh.jointWeightBuffer {
+                    allocations.append(jointWeightBuffer)
+                }
                 for submesh in mesh.submeshes {
                     allocations.append(submesh.indexBuffer)
                     allocations.append(submesh.materialBuffer)
@@ -1604,4 +1610,3 @@ extension MTL4UpScaleRenderer: FramePresenter {
         self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
 }
-
