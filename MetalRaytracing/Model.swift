@@ -50,7 +50,7 @@ class Model {
         // For USDZ files, load without descriptor first, then apply later
         let asset: MDLAsset
         if isUSDZ {
-            asset = MDLAsset(url: url, vertexDescriptor: nil, bufferAllocator: allocator)
+            asset = MDLAsset(url: url, vertexDescriptor: Model.vertexDescriptor, bufferAllocator: allocator)
         } else {
             // OBJ: Use original loading method with vertex descriptor
             asset = MDLAsset(url: url, vertexDescriptor: Model.vertexDescriptor, bufferAllocator: allocator)

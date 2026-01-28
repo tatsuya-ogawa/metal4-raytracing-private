@@ -25,8 +25,31 @@ class Submesh {
         self.material = Material(material: mdlSubmesh.material)
         self.normalBuffer = normalBuffer
         self.normalBuffer.label = "\(modelName) Normals"
-        self.indexBuffer = mtkSubmesh.indexBuffer.buffer
-        self.indexBuffer.label = "\(modelName) Indices"
+        
+        // Fix: Convert 16-bit indices to 32-bit to match Shader's `int* indices`
+        let originalIndexBuffer = mtkSubmesh.indexBuffer.buffer
+        let indexCount = mtkSubmesh.indexCount
+        
+        if mtkSubmesh.indexType == .uint16 {
+            let indexLength = indexCount * MemoryLayout<UInt32>.stride
+            guard let newIndexBuffer = device.makeBuffer(length: indexLength, options: .storageModeShared) else {
+                fatalError("Failed to allocate 32-bit index buffer")
+            }
+            newIndexBuffer.label = "\(modelName) Indices (Converted 32-bit)"
+            
+            let sourcePtr = originalIndexBuffer.contents().advanced(by: mtkSubmesh.indexBuffer.offset).bindMemory(to: UInt16.self, capacity: indexCount)
+            let destPtr = newIndexBuffer.contents().bindMemory(to: UInt32.self, capacity: indexCount)
+            
+            for i in 0..<indexCount {
+                destPtr[i] = UInt32(sourcePtr[i])
+            }
+            
+            self.indexBuffer = newIndexBuffer
+        } else {
+            self.indexBuffer = originalIndexBuffer
+            self.indexBuffer.label = "\(modelName) Indices"
+        }
+        
         self.materialBuffer = device.makeBuffer(bytes: &self.material, length: MemoryLayout<Material>.stride, options: CommonStorageMode.options)!
         self.materialBuffer.label = "\(modelName) Material"
         self.mask = mask
