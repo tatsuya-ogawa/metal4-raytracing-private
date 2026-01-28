@@ -132,9 +132,16 @@ private enum SkinningDebug {
             wroteFaces = true
             var i = 0
             while i + 2 < indices.count {
-                let i0 = Int(indices[i]) + 1
-                let i1 = Int(indices[i + 1]) + 1
-                let i2 = Int(indices[i + 2]) + 1
+                let raw0 = Int(indices[i])
+                let raw1 = Int(indices[i + 1])
+                let raw2 = Int(indices[i + 2])
+                if raw0 >= positions.count || raw1 >= positions.count || raw2 >= positions.count {
+                    i += 3
+                    continue
+                }
+                let i0 = raw0 + 1
+                let i1 = raw1 + 1
+                let i2 = raw2 + 1
                 if hasNormals {
                     output.append("f \(i0)//\(i0) \(i1)//\(i1) \(i2)//\(i2)\n")
                 } else {
@@ -153,6 +160,83 @@ private enum SkinningDebug {
             print("Exported CPU skinning OBJ: \(fileURL.path)")
         } catch {
             print("Failed to export OBJ for model \(modelIndex) mesh \(meshIndex): \(error)")
+        }
+    }
+
+    static func appendToMergedOBJ(output: inout String,
+                                  modelIndex: Int,
+                                  meshIndex: Int,
+                                  mesh: Mesh,
+                                  positions: [SIMD3<Float>],
+                                  normals: [SIMD3<Float>],
+                                  vertexOffset: inout Int,
+                                  normalOffset: inout Int,
+                                  wroteFaces: inout Bool) {
+        guard !positions.isEmpty else { return }
+
+        let vertexBase = vertexOffset
+        let normalBase = normalOffset
+        let hasNormals = normals.count == positions.count && !normals.isEmpty
+
+        output.append("o model\(modelIndex)_mesh\(meshIndex)\n")
+
+        for p in positions {
+            output.append("v \(p.x) \(p.y) \(p.z)\n")
+        }
+        if hasNormals {
+            for n in normals {
+                output.append("vn \(n.x) \(n.y) \(n.z)\n")
+            }
+        }
+
+        for submesh in mesh.mtkMesh.submeshes {
+            let indices = readIndexBuffer(buffer: submesh.indexBuffer.buffer,
+                                          offset: submesh.indexBuffer.offset,
+                                          count: submesh.indexCount,
+                                          indexType: submesh.indexType)
+            guard !indices.isEmpty else { continue }
+            var i = 0
+            while i + 2 < indices.count {
+                let raw0 = Int(indices[i])
+                let raw1 = Int(indices[i + 1])
+                let raw2 = Int(indices[i + 2])
+                if raw0 >= positions.count || raw1 >= positions.count || raw2 >= positions.count {
+                    i += 3
+                    continue
+                }
+                let v0 = raw0 + 1 + vertexBase
+                let v1 = raw1 + 1 + vertexBase
+                let v2 = raw2 + 1 + vertexBase
+                if hasNormals {
+                    let n0 = raw0 + 1 + normalBase
+                    let n1 = raw1 + 1 + normalBase
+                    let n2 = raw2 + 1 + normalBase
+                    output.append("f \(v0)//\(n0) \(v1)//\(n1) \(v2)//\(n2)\n")
+                } else {
+                    output.append("f \(v0) \(v1) \(v2)\n")
+                }
+                wroteFaces = true
+                i += 3
+            }
+        }
+
+        vertexOffset += positions.count
+        if hasNormals {
+            normalOffset += normals.count
+        }
+    }
+
+    static func exportMergedOBJ(output: String, wroteFaces: Bool, to directoryURL: URL) {
+        let fileURL = directoryURL.appendingPathComponent("skinning_cpu_merged.obj")
+        var finalOutput = output
+        if !wroteFaces {
+            finalOutput.append("# No index data available for faces\n")
+        }
+        do {
+            try finalOutput.write(to: fileURL, atomically: true, encoding: .utf8)
+            print("Exported CPU skinning merged OBJ: \(fileURL.path)")
+        } catch {
+            print("Failed to export merged OBJ: \(error)")
         }
     }
 
@@ -392,12 +476,18 @@ extension Renderer {
 
         var jointMatrixCache: [Int: [matrix_float4x4]] = [:]
 
+        var mergedOBJ = ""
+        var mergedVertexOffset = 0
+        var mergedNormalOffset = 0
+        var mergedWroteFaces = false
+
         if let exportDirectory {
             do {
                 try FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
             } catch {
                 print("Failed to create export directory: \(exportDirectory.path) error: \(error)")
             }
+            mergedOBJ = "# Skinning CPU merged export\n"
         }
 
         for debugMesh in debugMeshes {
@@ -458,6 +548,15 @@ extension Renderer {
                                         positions: cpuResult.positions,
                                         normals: cpuResult.normals,
                                         to: exportDirectory)
+                SkinningDebug.appendToMergedOBJ(output: &mergedOBJ,
+                                                modelIndex: debugMesh.modelIndex,
+                                                meshIndex: debugMesh.meshIndex,
+                                                mesh: mesh,
+                                                positions: cpuResult.positions,
+                                                normals: cpuResult.normals,
+                                                vertexOffset: &mergedVertexOffset,
+                                                normalOffset: &mergedNormalOffset,
+                                                wroteFaces: &mergedWroteFaces)
             }
 
             let gpuPositions: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: debugMesh.positionBuffer, offset: 0, count: vertexCount)
@@ -505,6 +604,10 @@ extension Renderer {
             } else {
                 print("[\(meshLabel)] FAIL: \(posErrors) position mismatches, \(nrmErrors) normal mismatches")
             }
+        }
+
+        if let exportDirectory {
+            SkinningDebug.exportMergedOBJ(output: mergedOBJ, wroteFaces: mergedWroteFaces, to: exportDirectory)
         }
 
         print("=== Skinning Debug Tests Done ===")
