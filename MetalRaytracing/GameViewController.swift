@@ -724,29 +724,25 @@ class GameViewController: UIViewController {
         // 1. Calculate Joystick Angle
         // atan2(x, y) results in 0 at Y+, PI/2 at X+, etc. which matches our need if we map to World space relative to Camera.
         // Joystick Up (Y+) -> 0 radians.
-        let joystickAngle = atan2(currentInput.x, currentInput.y)
-        
-        // 2. Get Camera Angle
-        let cameraAzimuth = renderer.scene.cameraAzimuth
-        
         // 3. Target Rotation = CameraAngle + JoystickAngle
-        // Note: Model forward is -Z. Camera azimuth 0 looks at -Z.
-        // If Joystick Up (0 rad), we want to face -Z.
-        // If Camera is rotated 90 deg (PI/2), it looks at -X. Joystick Up should face -X.
-        // So simple addition should work.
-        let targetRotation = cameraAzimuth + joystickAngle
+        // Fix: Invert X for correct Left/Right mapping (atan2 takes y, x usually or we just flip sign)
+        // Fix: Add PI to fix 180 degree offset (Model facing backwards)
+        let joystickAngle = atan2(-currentInput.x, currentInput.y)
+        
+        let cameraAzimuth = renderer.scene.cameraAzimuth
+        let targetRotation = cameraAzimuth + joystickAngle + Float.pi
         
         // 4. Update Model
         // Set rotation to face the direction
         renderer.scene.setModelRotation(index: playerModelIndex, angle: targetRotation)
         
         // Move forward
-        // Since the model is now constantly facing the move direction, we just move "forward".
-        // Speed depends on stick magnitude
+        // Since we rotated 180 degrees (added PI), our Local Forward (-Z) is now World Backwards relative to visual Front (+Z).
+        // So we need to invert the speed to move in the visual "Forward" direction.
         let inputMagnitude = simd_length(currentInput)
-        let moveSpeed: Float = 0.1 * inputMagnitude
+        let moveSpeed: Float = 0.03 * inputMagnitude
         
-        renderer.scene.moveModel(index: playerModelIndex, forward: moveSpeed, right: 0)
+        renderer.scene.moveModel(index: playerModelIndex, forward: -moveSpeed, right: 0)
     }
 }
 #endif
