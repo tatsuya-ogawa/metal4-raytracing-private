@@ -1230,7 +1230,9 @@ extension Renderer: MTKViewDelegate {
         let height = renderHeight
         
         // Update Skinning and BLAS
-        updateSkinningAndBLAS(commandBuffer: commandBuffer)
+        if canUseMTL4AccelerationStructures(device: device){
+            updateSkinningAndBLAS(commandBuffer: commandBuffer)
+        }
         
         // process rays in 16x16 tiles for better GPU utilization
         let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
