@@ -230,14 +230,17 @@ class Model {
                            offset: 0, bufferIndex: 1)
         
         // Add Skinning Attributes
-        vertexDescriptor.attributes[2] =
-        MDLVertexAttribute(name: MDLVertexAttributeJointIndices,
+        let jointIndicesAttr = MDLVertexAttribute(name: MDLVertexAttributeJointIndices,
                            format: .uShort4,
                            offset: 0, bufferIndex: 2)
-        vertexDescriptor.attributes[3] =
-        MDLVertexAttribute(name: MDLVertexAttributeJointWeights,
+        jointIndicesAttr.initializationValue = vector_float4(0, 0, 0, 0)
+        vertexDescriptor.attributes[2] = jointIndicesAttr
+        
+        let jointWeightsAttr = MDLVertexAttribute(name: MDLVertexAttributeJointWeights,
                            format: .float4,
                            offset: 0, bufferIndex: 3)
+        jointWeightsAttr.initializationValue = vector_float4(1, 0, 0, 0)
+        vertexDescriptor.attributes[3] = jointWeightsAttr
         
         vertexDescriptor.layouts[0] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.stride)
         vertexDescriptor.layouts[1] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.stride)

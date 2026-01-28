@@ -7,6 +7,9 @@ private enum SkinningDebug {
         var zeroWeightCount = 0
         var weightSumOutOfRangeCount = 0
         var outOfRangeJointIndexCount = 0
+        var abnormalWeightCount = 0  // weights > 1.0 or < 0
+        var maxWeight: Float = 0
+        var minWeight: Float = Float.greatestFiniteMagnitude
     }
 
     static func cpuSkinning(vertexCount: Int,
@@ -28,14 +31,21 @@ private enum SkinningDebug {
             let position = restPositions[i]
             let normal = restNormals[i]
             let indices = jointIndices[i]
-            var weights = jointWeights[i]
-            let weightSum = weights.x * weights.y * weights.z * weights.w
-            let doNormalize = true
-            if doNormalize{
-                if weightSum > 0 {
-                    weights /= weightSum
+            let weights = jointWeights[i]
+            
+            // Track weight statistics
+            for j in 0..<4 {
+                let w = weights[j]
+                if w > stats.maxWeight { stats.maxWeight = w }
+                if w < stats.minWeight { stats.minWeight = w }
+                if w > 1.0 || w < 0 {
+                    stats.abnormalWeightCount += 1
                 }
             }
+            
+            // Correct: use addition for sum, not multiplication
+            let weightSum = weights.x + weights.y + weights.z + weights.w
+            
             if weightSum == 0 {
                 stats.zeroWeightCount += 1
             } else if abs(weightSum - 1.0) > 0.01 {
@@ -564,6 +574,7 @@ extension Renderer {
             print("[\(meshLabel)] CPU zeros pos/nrm: \(cpuZeroPos)/\(cpuZeroNrm), invalid: \(cpuInvalid)")
             print("[\(meshLabel)] GPU zeros pos/nrm: \(gpuZeroPos)/\(gpuZeroNrm), invalid: \(gpuInvalid)")
             print("[\(meshLabel)] Weight sum zero: \(cpuResult.stats.zeroWeightCount), sum!=1: \(cpuResult.stats.weightSumOutOfRangeCount), out-of-range joints: \(cpuResult.stats.outOfRangeJointIndexCount)")
+            print("[\(meshLabel)] Weight range: min=\(cpuResult.stats.minWeight), max=\(cpuResult.stats.maxWeight), abnormal=\(cpuResult.stats.abnormalWeightCount)")
 
             let compareCount = min(cpuResult.positions.count, gpuPositions.count)
             var posErrors = 0
