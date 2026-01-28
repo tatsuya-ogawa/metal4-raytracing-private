@@ -26,8 +26,8 @@ class Renderer: NSObject {
     // Skinning
     var skinningTable: MTL4ArgumentTable!
     var skinningPipelineState: MTLComputePipelineState!
-    // Persistent per-model joint matrices buffers (retain across frames)
-    var jointMatrixBuffers: [MTLBuffer?] = []
+    // Persistent per-skinned-mesh joint matrices buffers (retain across frames)
+    var jointMatrixBuffers: [MTLBuffer] = []
     // Persistent per-skinned-mesh uniform buffers (vertexCount)
     var skinningUniformBuffers: [MTLBuffer] = []
     
@@ -307,26 +307,36 @@ class Renderer: NSObject {
 
         }
         
-        // Create persistent joint matrix buffers per model so they stay alive until GPU completion.
-        jointMatrixBuffers = scene.models.map { model in
-            guard let skeleton = model.skeleton else { return nil }
-            let jointCount = skeleton.restTransforms.count
-            guard jointCount > 0 else { return nil }
-            let length = jointCount * MemoryLayout<matrix_float4x4>.stride
-            let buffer = device.makeBuffer(length: length, options: .storageModeShared)
-            buffer?.label = "Joint Matrices Buffer"
-            return buffer
-        }
-        
         // Create skinned buffers (and persistent per-mesh uniform buffers)
         skinnedVertexBuffers.removeAll(keepingCapacity: true)
         skinnedNormalBuffers.removeAll(keepingCapacity: true)
         skinnedMeshIndices.removeAll(keepingCapacity: true)
         skinningUniformBuffers.removeAll(keepingCapacity: true)
+        jointMatrixBuffers.removeAll(keepingCapacity: true)
         
         for (i, model) in scene.models.enumerated() {
             for mesh in model.meshes {
                 if mesh.hasSkinning {
+                    let jointCount: Int
+                    if let skinning = mesh.skinning, !skinning.jointPaths.isEmpty {
+                        jointCount = skinning.jointPaths.count
+                    } else if let skeleton = model.skeleton {
+                        jointCount = skeleton.restTransforms.count
+                    } else {
+                        jointCount = 0
+                    }
+                    let safeJointCount = max(1, jointCount)
+                    let jointLength = safeJointCount * MemoryLayout<matrix_float4x4>.stride
+                    let jointBuffer = device.makeBuffer(length: jointLength, options: .storageModeShared)!
+                    jointBuffer.label = "Joint Matrices - model\(i)"
+                    let jointPointer = jointBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: safeJointCount)
+                    for j in 0..<safeJointCount {
+                        jointPointer[j] = matrix_identity_float4x4
+                    }
+#if os(macOS)
+                    jointBuffer.didModifyRange(0..<jointLength)
+#endif
+
                     // Create destination buffers
                     let vertexCount = mesh.mtkMesh.vertexCount
                     let posSize = vertexCount * MemoryLayout<SIMD3<Float>>.stride
@@ -350,6 +360,7 @@ class Renderer: NSObject {
                     skinnedVertexBuffers.append(posBuffer)
                     skinnedNormalBuffers.append(nrmBuffer)
                     skinningUniformBuffers.append(uniformBuffer)
+                    jointMatrixBuffers.append(jointBuffer)
                     skinnedMeshIndices.append(skinnedMeshIndices.count) // Just tracking existence for now
                 } else {
                     // Keep placeholders to align indices or handle differently
@@ -742,9 +753,7 @@ class Renderer: NSObject {
             allocations.append(buffer)
         }
         for buffer in jointMatrixBuffers {
-            if let buffer {
-                allocations.append(buffer)
-            }
+            allocations.append(buffer)
         }
         
         residencySet.addAllocations(allocations)
@@ -775,6 +784,42 @@ class Renderer: NSObject {
         case isometric
     }
     
+    @discardableResult
+    func updateSkinningJointMatrices(model: Model, mesh: Mesh, destinationBuffer: MTLBuffer) -> Int {
+        let stride = MemoryLayout<matrix_float4x4>.stride
+        let capacity = destinationBuffer.length / stride
+        guard capacity > 0 else { return 0 }
+        
+        let skinMatrices = model.jointMatrices
+        let mapping = mesh.skinning?.jointToSkeletonIndex ?? []
+        let geometryBind = mesh.skinning?.geometryBindTransform ?? matrix_identity_float4x4
+        let geometryBindInverse = mesh.skinning?.geometryBindTransformInverse ?? matrix_identity_float4x4
+        
+        let jointCount = min(capacity, mapping.isEmpty ? max(1, skinMatrices.count) : mapping.count)
+        let dst = destinationBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: jointCount)
+        
+        if skinMatrices.isEmpty {
+            for i in 0..<jointCount {
+                dst[i] = matrix_identity_float4x4
+            }
+        } else {
+            for i in 0..<jointCount {
+                let skeletonIndex = mapping.isEmpty ? i : mapping[i]
+                let skinMatrix: matrix_float4x4
+                if skeletonIndex >= 0 && skeletonIndex < skinMatrices.count {
+                    skinMatrix = skinMatrices[skeletonIndex]
+                } else {
+                    skinMatrix = matrix_identity_float4x4
+                }
+                dst[i] = simd_mul(geometryBindInverse, simd_mul(skinMatrix, geometryBind))
+            }
+        }
+#if os(macOS)
+        destinationBuffer.didModifyRange(0..<(jointCount * stride))
+#endif
+        return jointCount
+    }
+    
     func performSkinning(commandBuffer: MTL4CommandBuffer) {
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         if skinnedMeshes.isEmpty { return }
@@ -784,29 +829,14 @@ class Renderer: NSObject {
         computeEncoder.setComputePipelineState(skinningPipelineState)
         
         var skinnedIndex = 0
-        for (modelIndex, model) in scene.models.enumerated() {
-            if let skeleton = model.skeleton {
-                var matrices = model.jointMatrices
-                if matrices.isEmpty { matrices = skeleton.restTransforms }
-                if !matrices.isEmpty, let matrixBuffer = jointMatrixBuffers.indices.contains(modelIndex) ? jointMatrixBuffers[modelIndex] : nil {
-                    let stride = MemoryLayout<matrix_float4x4>.stride
-                    let jointCapacity = matrixBuffer.length / stride
-                    let jointCount = min(matrices.count, jointCapacity)
-                    if jointCount > 0 {
-                        let dst = matrixBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: jointCount)
-                        for i in 0..<jointCount {
-                            dst[i] = matrices[i]
-                        }
-#if os(macOS)
-                        matrixBuffer.didModifyRange(0..<(jointCount * stride))
-#endif
-                        skinningTable.setAddress(matrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
-                    }
-                }
-            }
-            
+        for (_, model) in scene.models.enumerated() {
             for mesh in model.meshes {
                 if mesh.hasSkinning {
+                    if skinnedIndex < jointMatrixBuffers.count {
+                        let jointBuffer = jointMatrixBuffers[skinnedIndex]
+                        updateSkinningJointMatrices(model: model, mesh: mesh, destinationBuffer: jointBuffer)
+                        skinningTable.setAddress(jointBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
+                    }
                     // Bind Source
                     let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
                     let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]

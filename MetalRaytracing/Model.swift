@@ -117,12 +117,29 @@ class Model {
                     
                     let mtkMesh = try! MTKMesh(mesh: mdlMesh, device: device)
                     
-                    var meshSkeletonIdentifier: String? = nil
-                    if let _ = mdlMesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent {
-                        meshSkeletonIdentifier = foundSkeleton?.name
+                    let bindComponent = mdlMesh.components.first(where: { $0 is MDLAnimationBindComponent }) as? MDLAnimationBindComponent
+                    var skinningInfo: MeshSkinningInfo? = nil
+                    if let bindComponent, let skeleton = self.skeleton {
+                        let rawJointPaths = bindComponent.jointPaths ?? []
+                        let jointPaths = rawJointPaths.isEmpty ? skeleton.jointPaths : rawJointPaths
+                        let geometryBindTransform = matrix4x4_from_double(bindComponent.geometryBindTransform)
+                        let geometryBindTransformInverse = simd_inverse(geometryBindTransform)
+                        let pathToIndex = buildPathIndexMap(from: skeleton.jointPaths)
+                        let tailToIndex = buildTailIndexMap(from: skeleton.jointPaths)
+                        let jointToSkeletonIndex = jointPaths.map { mapJointPathToSkeletonIndex($0, pathToIndex: pathToIndex, tailToIndex: tailToIndex) }
+                        skinningInfo = MeshSkinningInfo(jointPaths: jointPaths,
+                                                        jointToSkeletonIndex: jointToSkeletonIndex,
+                                                        geometryBindTransform: geometryBindTransform,
+                                                        geometryBindTransformInverse: geometryBindTransformInverse)
                     }
                     
-                    let mesh = Mesh(modelName: name, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: self.worldTransform, hasSkinning: meshSkeletonIdentifier != nil, on: device)
+                    let mesh = Mesh(modelName: name,
+                                    mdlMesh: mdlMesh,
+                                    mtkMesh: mtkMesh,
+                                    transform: self.worldTransform,
+                                    hasSkinning: skinningInfo != nil,
+                                    skinning: skinningInfo,
+                                    on: device)
                     self.meshes.append(mesh)
                 }
                 for child in object.children.objects {
@@ -162,9 +179,35 @@ class Model {
         
         if let animation = animation {
             let (translations, rotations, scales) = animation.sample(at: currentTime)
+            let animCount = min(translations.count,
+                                min(rotations.count,
+                                    min(scales.count, animation.jointPaths.count)))
+            let pathToIndex = buildPathIndexMap(from: skeleton.jointPaths)
+            let tailToIndex = buildTailIndexMap(from: skeleton.jointPaths)
             
-            for i in 0..<min(localTransforms.count, translations.count) {
-                 localTransforms[i] = matrix4x4_trs(translation: translations[i], rotation: rotations[i], scale: scales[i])
+            for i in 0..<animCount {
+                let jointIndex = mapJointPathToSkeletonIndex(animation.jointPaths[i],
+                                                             pathToIndex: pathToIndex,
+                                                             tailToIndex: tailToIndex)
+                guard jointIndex >= 0 && jointIndex < localTransforms.count else { continue }
+                
+                var rotation = rotations[i]
+                let qLength = sqrt(rotation.real * rotation.real +
+                                  rotation.imag.x * rotation.imag.x +
+                                  rotation.imag.y * rotation.imag.y +
+                                  rotation.imag.z * rotation.imag.z)
+                if qLength > 0.0001 {
+                    rotation = simd_quatf(ix: rotation.imag.x / qLength,
+                                          iy: rotation.imag.y / qLength,
+                                          iz: rotation.imag.z / qLength,
+                                          r: rotation.real / qLength)
+                } else {
+                    rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+                }
+                
+                localTransforms[jointIndex] = matrix4x4_trs(translation: translations[i],
+                                                            rotation: rotation,
+                                                            scale: scales[i])
             }
         }
         
@@ -216,14 +259,14 @@ class Skeleton {
         // Build parent indices from paths
         let paths = mdlSkeleton.jointPaths
         self.jointPaths = paths
-        
+
+        let pathToIndex = buildPathIndexMap(from: paths)
         self.parentIndices = paths.map { path in
-            let components = path.split(separator: "/")
-            if components.count > 1 {
-                let parentPath = components.dropLast().joined(separator: "/")
-                return paths.firstIndex(where: { $0.hasSuffix(parentPath) }) ?? -1 // Simplified matching
+            guard let parentPath = parentJointPath(for: path),
+                  let parentIndex = pathToIndex[parentPath] else {
+                return -1
             }
-            return -1
+            return parentIndex
         }
         
         if let binds = mdlSkeleton.jointBindTransforms.float4x4Array as? [matrix_float4x4] {
@@ -255,11 +298,13 @@ class AnimationClip {
     let translations: MDLAnimatedVector3Array
     let rotations: MDLAnimatedQuaternionArray
     let scales: MDLAnimatedVector3Array
+    let jointPaths: [String]
     
     init(from packed: MDLPackedJointAnimation) {
         self.translations = packed.translations
         self.rotations = packed.rotations
         self.scales = packed.scales
+        self.jointPaths = packed.jointPaths
         
         let maxTime = max(translations.maximumTime, max(rotations.maximumTime, scales.maximumTime))
         let minTime = min(translations.minimumTime, min(rotations.minimumTime, scales.minimumTime))
@@ -275,6 +320,89 @@ class AnimationClip {
 }
 
 // MARK: - Math Helpers
+
+private func matrix4x4_from_double(_ m: simd_double4x4) -> matrix_float4x4 {
+    return matrix_float4x4(columns: (
+        SIMD4<Float>(Float(m.columns.0.x), Float(m.columns.0.y), Float(m.columns.0.z), Float(m.columns.0.w)),
+        SIMD4<Float>(Float(m.columns.1.x), Float(m.columns.1.y), Float(m.columns.1.z), Float(m.columns.1.w)),
+        SIMD4<Float>(Float(m.columns.2.x), Float(m.columns.2.y), Float(m.columns.2.z), Float(m.columns.2.w)),
+        SIMD4<Float>(Float(m.columns.3.x), Float(m.columns.3.y), Float(m.columns.3.z), Float(m.columns.3.w))
+    ))
+}
+
+private func normalizeJointPath(_ path: String) -> String {
+    let parts = path.split(separator: "/").filter { !$0.isEmpty }
+    return parts.joined(separator: "/")
+}
+
+private func parentJointPath(for path: String) -> String? {
+    let normalized = normalizeJointPath(path)
+    guard let lastSlash = normalized.lastIndex(of: "/") else { return nil }
+    let parent = String(normalized[..<lastSlash])
+    return parent.isEmpty ? nil : parent
+}
+
+private func buildPathIndexMap(from jointPaths: [String]) -> [String: Int] {
+    let normalizedPaths = jointPaths.map { normalizeJointPath($0) }
+    var map: [String: Int] = [:]
+    for (index, path) in normalizedPaths.enumerated() where !path.isEmpty {
+        map[path] = index
+    }
+    
+    var suffixCounts: [String: Int] = [:]
+    for path in normalizedPaths where !path.isEmpty {
+        let parts = path.split(separator: "/")
+        guard parts.count > 1 else { continue }
+        for start in 1..<parts.count {
+            let suffix = parts[start...].joined(separator: "/")
+            suffixCounts[suffix, default: 0] += 1
+        }
+    }
+    
+    for (index, path) in normalizedPaths.enumerated() where !path.isEmpty {
+        let parts = path.split(separator: "/")
+        guard parts.count > 1 else { continue }
+        for start in 1..<parts.count {
+            let suffix = parts[start...].joined(separator: "/")
+            if suffixCounts[suffix] == 1 && map[suffix] == nil {
+                map[suffix] = index
+            }
+        }
+    }
+    return map
+}
+
+private func buildTailIndexMap(from jointPaths: [String]) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    let tails = jointPaths.map { path -> String in
+        let normalized = normalizeJointPath(path)
+        return normalized.split(separator: "/").last.map(String.init) ?? normalized
+    }
+    for tail in tails where !tail.isEmpty {
+        counts[tail, default: 0] += 1
+    }
+    var map: [String: Int] = [:]
+    for (index, tail) in tails.enumerated() where !tail.isEmpty {
+        if counts[tail] == 1 {
+            map[tail] = index
+        }
+    }
+    return map
+}
+
+private func mapJointPathToSkeletonIndex(_ jointPath: String,
+                                         pathToIndex: [String: Int],
+                                         tailToIndex: [String: Int]) -> Int {
+    let normalized = normalizeJointPath(jointPath)
+    if let index = pathToIndex[normalized] {
+        return index
+    }
+    let tail = normalized.split(separator: "/").last.map(String.init) ?? normalized
+    if let index = tailToIndex[tail] {
+        return index
+    }
+    return -1
+}
 
 func matrix4x4_trs(translation: SIMD3<Float>, rotation: simd_quatf, scale: SIMD3<Float>) -> matrix_float4x4 {
     let translationMatrix = matrix_float4x4.translate(translation)

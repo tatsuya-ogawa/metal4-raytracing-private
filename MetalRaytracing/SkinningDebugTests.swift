@@ -291,27 +291,38 @@ extension Renderer {
             let mesh: Mesh
             let positionBuffer: MTLBuffer
             let normalBuffer: MTLBuffer
+            let jointMatrixBuffer: MTLBuffer
         }
 
         var debugMeshes: [DebugMeshRecord] = []
         debugMeshes.reserveCapacity(skinnedMeshes.count)
 
+        var debugSkinnedIndex = 0
         for (modelIndex, model) in scene.models.enumerated() {
             for (meshIndex, mesh) in model.meshes.enumerated() where mesh.hasSkinning {
+                guard debugSkinnedIndex < jointMatrixBuffers.count else {
+                    print("Missing joint matrix buffer for model \(modelIndex) mesh \(meshIndex)")
+                    debugSkinnedIndex += 1
+                    continue
+                }
                 let vertexCount = mesh.mtkMesh.vertexCount
                 let byteCount = vertexCount * MemoryLayout<SIMD3<Float>>.stride
                 guard let posBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared),
                       let nrmBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared) else {
                     print("Failed to allocate debug buffers for model \(modelIndex) mesh \(meshIndex)")
+                    debugSkinnedIndex += 1
                     continue
                 }
                 posBuffer.label = "Skinning Debug Positions \(modelIndex):\(meshIndex)"
                 nrmBuffer.label = "Skinning Debug Normals \(modelIndex):\(meshIndex)"
+                let jointMatrixBuffer = jointMatrixBuffers[debugSkinnedIndex]
                 debugMeshes.append(DebugMeshRecord(modelIndex: modelIndex,
                                                    meshIndex: meshIndex,
                                                    mesh: mesh,
                                                    positionBuffer: posBuffer,
-                                                   normalBuffer: nrmBuffer))
+                                                   normalBuffer: nrmBuffer,
+                                                   jointMatrixBuffer: jointMatrixBuffer))
+                debugSkinnedIndex += 1
             }
         }
 
@@ -342,7 +353,7 @@ extension Renderer {
                 allocations.append(buffer)
             }
             for buffer in jointMatrixBuffers {
-                if let buffer { allocations.append(buffer) }
+                allocations.append(buffer)
             }
 
             set.addAllocations(allocations)
@@ -378,30 +389,6 @@ extension Renderer {
 
         var skinnedIndex = 0
         for (modelIndex, model) in scene.models.enumerated() {
-            var hasJointMatricesForModel = false
-            if let skeleton = model.skeleton {
-                var matrices = model.jointMatrices
-                if matrices.isEmpty { matrices = skeleton.restTransforms }
-                if !matrices.isEmpty,
-                   jointMatrixBuffers.indices.contains(modelIndex),
-                   let matrixBuffer = jointMatrixBuffers[modelIndex] {
-                    let stride = MemoryLayout<matrix_float4x4>.stride
-                    let jointCapacity = matrixBuffer.length / stride
-                    let jointCount = min(matrices.count, jointCapacity)
-                    if jointCount > 0 {
-                        let dst = matrixBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: jointCount)
-                        for i in 0..<jointCount {
-                            dst[i] = matrices[i]
-                        }
-#if os(macOS)
-                        matrixBuffer.didModifyRange(0..<(jointCount * stride))
-#endif
-                        skinningTable.setAddress(matrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
-                        hasJointMatricesForModel = true
-                    }
-                }
-            }
-
             for mesh in model.meshes where mesh.hasSkinning {
                 guard skinnedIndex < debugMeshes.count else { break }
                 let debugMesh = debugMeshes[skinnedIndex]
@@ -411,9 +398,9 @@ extension Renderer {
                     skinnedIndex += 1
                     continue
                 }
-                if !hasJointMatricesForModel {
-                    print("[model \(modelIndex) mesh \(debugMesh.meshIndex)] Joint matrices buffer not bound. Results may be invalid.")
-                }
+
+                updateSkinningJointMatrices(model: model, mesh: mesh, destinationBuffer: debugMesh.jointMatrixBuffer)
+                skinningTable.setAddress(debugMesh.jointMatrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
 
                 let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
                 let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
@@ -474,8 +461,6 @@ extension Renderer {
         commandQueue.signalEvent(event, value: 1)
         while !event.wait(untilSignaledValue: 1, timeoutMS: 1000) {}
 
-        var jointMatrixCache: [Int: [matrix_float4x4]] = [:]
-
         var mergedOBJ = ""
         var mergedVertexOffset = 0
         var mergedNormalOffset = 0
@@ -517,17 +502,9 @@ extension Renderer {
                 continue
             }
 
-            let matrices: [matrix_float4x4]
-            if let cached = jointMatrixCache[debugMesh.modelIndex] {
-                matrices = cached
-            } else if jointMatrixBuffers.indices.contains(debugMesh.modelIndex),
-                      let matrixBuffer = jointMatrixBuffers[debugMesh.modelIndex] {
-                let matrixCount = matrixBuffer.length / MemoryLayout<matrix_float4x4>.stride
-                matrices = SkinningDebug.readBuffer(buffer: matrixBuffer, offset: 0, count: matrixCount)
-                jointMatrixCache[debugMesh.modelIndex] = matrices
-            } else {
-                matrices = []
-            }
+            let matrixBuffer = debugMesh.jointMatrixBuffer
+            let matrixCount = matrixBuffer.length / MemoryLayout<matrix_float4x4>.stride
+            let matrices = SkinningDebug.readBuffer(buffer: matrixBuffer, offset: 0, count: matrixCount)
 
             let zeroMatrixCount = SkinningDebug.countZeroMatrices(matrices)
             if zeroMatrixCount > 0 {

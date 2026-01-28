@@ -7,11 +7,19 @@
 
 import MetalKit
 
+struct MeshSkinningInfo {
+    let jointPaths: [String]
+    let jointToSkeletonIndex: [Int]
+    let geometryBindTransform: matrix_float4x4
+    let geometryBindTransformInverse: matrix_float4x4
+}
+
 struct Mesh {
     let mtkMesh: MTKMesh
     let transform: matrix_float4x4
     let submeshes: [Submesh]
     let hasSkinning: Bool
+    let skinning: MeshSkinningInfo?
     
     var vertexBuffer: MTLBuffer { mtkMesh.vertexBuffers[0].buffer }
     var normalBuffer: MTLBuffer { mtkMesh.vertexBuffers[1].buffer }
@@ -24,10 +32,11 @@ struct Mesh {
          return mtkMesh.vertexBuffers.count > 3 ? mtkMesh.vertexBuffers[3].buffer : nil
     }
     
-    init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, transform: matrix_float4x4, hasSkinning: Bool, on device: MTLDevice) {
+    init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, transform: matrix_float4x4, hasSkinning: Bool, skinning: MeshSkinningInfo? = nil, on device: MTLDevice) {
         self.mtkMesh = mtkMesh
         self.transform = transform
-        self.hasSkinning = hasSkinning
+        self.skinning = skinning
+        self.hasSkinning = skinning != nil ? true : hasSkinning
         
         var submeshes: [Submesh] = []
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
@@ -45,7 +54,7 @@ struct Mesh {
         let translationMatrix = matrix_float4x4.translate(position)
         let transform = translationMatrix * rotationMatrix * scaleMatrix
         
-        self.init(modelName: modelName, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: transform, hasSkinning: false, on: device)
+        self.init(modelName: modelName, mdlMesh: mdlMesh, mtkMesh: mtkMesh, transform: transform, hasSkinning: false, skinning: nil, on: device)
     }
     
     var resources: [MTLResource] {
