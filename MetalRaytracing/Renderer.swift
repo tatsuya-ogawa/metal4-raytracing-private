@@ -562,7 +562,13 @@ class Renderer: NSObject {
                                                                                                length: UInt64(instanceDescriptorBuffer.length))
         }
 
-        instancedAccelarationStructure = commandQueue.buildCompactedAccelerationStructure(with: instanceAccelerationStructureDescriptor, residencySet: commandQueueResidencySet)!
+        // Build un-compacted TLAS when refit isn't supported so rebuilds have enough size.
+        let instanceSizes = device.accelerationStructureSizes(descriptor: instanceAccelerationStructureDescriptor)
+        if instanceSizes.refitScratchBufferSize == 0 {
+            instancedAccelarationStructure = commandQueue.buildAccelerationStructures(for: [instanceAccelerationStructureDescriptor], residencySet: commandQueueResidencySet).first!
+        } else {
+            instancedAccelarationStructure = commandQueue.buildCompactedAccelerationStructure(with: instanceAccelerationStructureDescriptor, residencySet: commandQueueResidencySet)!
+        }
     }
     
     func updateUniforms(size: CGSize) {
@@ -890,14 +896,7 @@ class Renderer: NSObject {
         for model in scene.models {
             model.update(deltaTime: deltaTime)
         }
-        
-        // Debug: Print animation time for first skinned model
-        #if DEBUG
-        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
-            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
-        }
-        #endif
-        
+                
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         guard !skinnedMeshes.isEmpty else { return }
@@ -970,11 +969,13 @@ class Renderer: NSObject {
                     let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
                     let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
                     
+                    let canRefit = sizes.refitScratchBufferSize > 0
+                    let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
                     let scratchRange: MTL4BufferRange
-                    if sizes.refitScratchBufferSize == 0 {
+                    if requiredScratchSize == 0 {
                         scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
                     } else if let scratchBuffer {
-                        scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+                        scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
                     } else {
                         // No scratch buffer available even though one is required; skip refit safely.
                         flatIndex += 1
@@ -983,11 +984,18 @@ class Renderer: NSObject {
                     }
                     
                     let asStructure = primitiveAccelerationStructures[flatIndex]
-                    computeEncoder.refit(sourceAccelerationStructure: asStructure,
-                                    descriptor: primitiveDescriptor,
-                                    destinationAccelerationStructure: nil,
-                                    scratchBuffer: scratchRange,
-                                    options: [])
+                    if canRefit {
+                        computeEncoder.refit(sourceAccelerationStructure: asStructure,
+                                        descriptor: primitiveDescriptor,
+                                        destinationAccelerationStructure: nil,
+                                        scratchBuffer: scratchRange,
+                                        options: [])
+                    } else {
+                        // Rebuild when refit isn't supported.
+                        computeEncoder.build(destinationAccelerationStructure: asStructure,
+                                        descriptor: primitiveDescriptor,
+                                        scratchBuffer: scratchRange)
+                    }
                     
                     skinnedCursor += 1
                 }
@@ -998,20 +1006,29 @@ class Renderer: NSObject {
         // Refit TLAS as well so its bounds reflect the updated BLAS.
         if let instanceRefitDescriptor, let instancedAccelarationStructure {
             let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
+            let canRefit = sizes.refitScratchBufferSize > 0
+            let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
             let scratchRange: MTL4BufferRange
-            if sizes.refitScratchBufferSize == 0 {
+            if requiredScratchSize == 0 {
                 scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
             } else if let scratchBuffer {
-                scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+                scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
             } else {
                 scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
             }
             
-            computeEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
-                            descriptor: instanceRefitDescriptor,
-                            destinationAccelerationStructure: nil,
-                            scratchBuffer: scratchRange,
-                            options: [])
+            if canRefit {
+                computeEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+                                descriptor: instanceRefitDescriptor,
+                                destinationAccelerationStructure: nil,
+                                scratchBuffer: scratchRange,
+                                options: [])
+            } else {
+                // Rebuild when refit isn't supported.
+                computeEncoder.build(destinationAccelerationStructure: instancedAccelarationStructure,
+                                descriptor: instanceRefitDescriptor,
+                                scratchBuffer: scratchRange)
+            }
         }
         computeEncoder.endEncoding()
     }
