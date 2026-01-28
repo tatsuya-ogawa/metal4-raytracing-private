@@ -28,9 +28,14 @@ private enum SkinningDebug {
             let position = restPositions[i]
             let normal = restNormals[i]
             let indices = jointIndices[i]
-            let weights = jointWeights[i]
-
-            let weightSum = weights.x + weights.y + weights.z + weights.w
+            var weights = jointWeights[i]
+            let weightSum = weights.x * weights.y * weights.z * weights.w
+            let doNormalize = true
+            if doNormalize{
+                if weightSum > 0 {
+                    weights /= weightSum
+                }
+            }
             if weightSum == 0 {
                 stats.zeroWeightCount += 1
             } else if abs(weightSum - 1.0) > 0.01 {

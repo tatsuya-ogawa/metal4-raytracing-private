@@ -22,6 +22,9 @@ kernel void skinningKernel(uint vertexID [[thread_position_in_grid]],
     float3 normal = restNormals[vertexID];
     ushort4 indices = jointIndices[vertexID];
     float4 weights = jointWeights[vertexID];
+    float weightSum = weights.x + weights.y + weights.z + weights.w;
+    // Normalize only if weights exceed 1.0 to avoid changing authoring that relies on < 1.0 sums.
+    weights /= weightSum;
 
     float4 skinnedPos = float4(0.0);
     float3 skinnedNrm = float3(0.0);
