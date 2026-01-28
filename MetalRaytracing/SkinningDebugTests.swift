@@ -1,0 +1,375 @@
+import Foundation
+import Metal
+import simd
+
+private enum SkinningDebug {
+    struct InputStats {
+        var zeroWeightCount = 0
+        var weightSumOutOfRangeCount = 0
+        var outOfRangeJointIndexCount = 0
+    }
+
+    static func cpuSkinning(vertexCount: Int,
+                            restPositions: [SIMD3<Float>],
+                            restNormals: [SIMD3<Float>],
+                            jointIndices: [SIMD4<UInt16>],
+                            jointWeights: [SIMD4<Float>],
+                            jointMatrices: [matrix_float4x4]) -> (positions: [SIMD3<Float>], normals: [SIMD3<Float>], stats: InputStats) {
+        let safeCount = min(vertexCount,
+                            restPositions.count,
+                            restNormals.count,
+                            jointIndices.count,
+                            jointWeights.count)
+        var stats = InputStats()
+        var skinnedPositions = [SIMD3<Float>](repeating: .zero, count: safeCount)
+        var skinnedNormals = [SIMD3<Float>](repeating: .zero, count: safeCount)
+
+        for i in 0..<safeCount {
+            let position = restPositions[i]
+            let normal = restNormals[i]
+            let indices = jointIndices[i]
+            let weights = jointWeights[i]
+
+            let weightSum = weights.x + weights.y + weights.z + weights.w
+            if weightSum == 0 {
+                stats.zeroWeightCount += 1
+            } else if abs(weightSum - 1.0) > 0.01 {
+                stats.weightSumOutOfRangeCount += 1
+            }
+
+            var skinnedPos = SIMD4<Float>(repeating: 0)
+            var skinnedNrm = SIMD3<Float>(repeating: 0)
+
+            for j in 0..<4 {
+                let weight = weights[j]
+                if weight > 0 {
+                    let index = Int(indices[j])
+                    if index < jointMatrices.count {
+                        let mat = jointMatrices[index]
+                        let pos4 = SIMD4<Float>(position.x, position.y, position.z, 1.0)
+                        let nrm4 = SIMD4<Float>(normal.x, normal.y, normal.z, 0.0)
+                        skinnedPos += weight * (mat * pos4)
+                        let transformedNormal = mat * nrm4
+                        skinnedNrm += weight * SIMD3<Float>(transformedNormal.x, transformedNormal.y, transformedNormal.z)
+                    } else {
+                        stats.outOfRangeJointIndexCount += 1
+                    }
+                }
+            }
+
+            skinnedPositions[i] = SIMD3<Float>(skinnedPos.x, skinnedPos.y, skinnedPos.z)
+            skinnedNormals[i] = skinnedNrm
+        }
+
+        return (skinnedPositions, skinnedNormals, stats)
+    }
+
+    static func readBuffer<T>(buffer: MTLBuffer, offset: Int, count: Int) -> [T] {
+        guard buffer.storageMode != .private else { return [] }
+        let stride = MemoryLayout<T>.stride
+        let available = max(0, (buffer.length - offset) / stride)
+        let safeCount = min(count, available)
+        guard safeCount > 0 else { return [] }
+        let pointer = buffer.contents().advanced(by: offset).bindMemory(to: T.self, capacity: safeCount)
+        return Array(UnsafeBufferPointer(start: pointer, count: safeCount))
+    }
+
+    static func countZeroVectors(_ values: [SIMD3<Float>], epsilon: Float) -> Int {
+        var count = 0
+        for v in values {
+            if abs(v.x) <= epsilon && abs(v.y) <= epsilon && abs(v.z) <= epsilon {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    static func countInvalidVectors(_ values: [SIMD3<Float>]) -> Int {
+        var count = 0
+        for v in values {
+            if !v.x.isFinite || !v.y.isFinite || !v.z.isFinite {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    static func countZeroMatrices(_ matrices: [matrix_float4x4]) -> Int {
+        var count = 0
+        for m in matrices {
+            if m.columns.0 == .zero && m.columns.1 == .zero && m.columns.2 == .zero && m.columns.3 == .zero {
+                count += 1
+            }
+        }
+        return count
+    }
+}
+
+extension Renderer {
+    func runSkinningDebugTests(epsilon: Float = 0.001, logLimit: Int = 5) {
+        print("=== Skinning Debug Tests ===")
+
+        let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
+        guard !skinnedMeshes.isEmpty else {
+            print("No skinned meshes found.")
+            return
+        }
+
+        for model in scene.models {
+            model.update(deltaTime: 0)
+        }
+
+        struct DebugMeshRecord {
+            let modelIndex: Int
+            let meshIndex: Int
+            let mesh: Mesh
+            let positionBuffer: MTLBuffer
+            let normalBuffer: MTLBuffer
+        }
+
+        var debugMeshes: [DebugMeshRecord] = []
+        debugMeshes.reserveCapacity(skinnedMeshes.count)
+
+        for (modelIndex, model) in scene.models.enumerated() {
+            for (meshIndex, mesh) in model.meshes.enumerated() where mesh.hasSkinning {
+                let vertexCount = mesh.mtkMesh.vertexCount
+                let byteCount = vertexCount * MemoryLayout<SIMD3<Float>>.stride
+                guard let posBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared),
+                      let nrmBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared) else {
+                    print("Failed to allocate debug buffers for model \(modelIndex) mesh \(meshIndex)")
+                    continue
+                }
+                posBuffer.label = "Skinning Debug Positions \(modelIndex):\(meshIndex)"
+                nrmBuffer.label = "Skinning Debug Normals \(modelIndex):\(meshIndex)"
+                debugMeshes.append(DebugMeshRecord(modelIndex: modelIndex,
+                                                   meshIndex: meshIndex,
+                                                   mesh: mesh,
+                                                   positionBuffer: posBuffer,
+                                                   normalBuffer: nrmBuffer))
+            }
+        }
+
+        guard !debugMeshes.isEmpty else {
+            print("No debug buffers created.")
+            return
+        }
+
+        guard let commandBuffer = device.makeCommandBuffer(),
+              let allocator = device.makeCommandAllocator() else {
+            print("Failed to create MTL4 command buffer/allocator.")
+            return
+        }
+
+        commandBuffer.label = "Skinning Debug"
+        commandBuffer.beginCommandBuffer(allocator: allocator)
+        if let residencySet = commandQueueResidencySet {
+            commandBuffer.useResidencySet(residencySet)
+        }
+
+        guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else {
+            print("Failed to create compute encoder for skinning debug.")
+            return
+        }
+
+        computeEncoder.label = "Skinning Debug Encoder"
+        computeEncoder.setComputePipelineState(skinningPipelineState)
+
+        var tempUniformBuffers: [MTLBuffer] = []
+        tempUniformBuffers.reserveCapacity(debugMeshes.count)
+
+        var skinnedIndex = 0
+        for (modelIndex, model) in scene.models.enumerated() {
+            var hasJointMatricesForModel = false
+            if let skeleton = model.skeleton {
+                var matrices = model.jointMatrices
+                if matrices.isEmpty { matrices = skeleton.restTransforms }
+                if !matrices.isEmpty,
+                   jointMatrixBuffers.indices.contains(modelIndex),
+                   let matrixBuffer = jointMatrixBuffers[modelIndex] {
+                    let stride = MemoryLayout<matrix_float4x4>.stride
+                    let jointCapacity = matrixBuffer.length / stride
+                    let jointCount = min(matrices.count, jointCapacity)
+                    if jointCount > 0 {
+                        let dst = matrixBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: jointCount)
+                        for i in 0..<jointCount {
+                            dst[i] = matrices[i]
+                        }
+#if os(macOS)
+                        matrixBuffer.didModifyRange(0..<(jointCount * stride))
+#endif
+                        skinningTable.setAddress(matrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
+                        hasJointMatricesForModel = true
+                    }
+                }
+            }
+
+            for mesh in model.meshes where mesh.hasSkinning {
+                guard skinnedIndex < debugMeshes.count else { break }
+                let debugMesh = debugMeshes[skinnedIndex]
+                let vertexCount = mesh.mtkMesh.vertexCount
+                if mesh.mtkMesh.vertexBuffers.count <= 3 {
+                    print("[model \(modelIndex) mesh \(debugMesh.meshIndex)] Missing joint index/weight buffers. Skipping GPU dispatch.")
+                    skinnedIndex += 1
+                    continue
+                }
+                if !hasJointMatricesForModel {
+                    print("[model \(modelIndex) mesh \(debugMesh.meshIndex)] Joint matrices buffer not bound. Results may be invalid.")
+                }
+
+                let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
+                let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
+                skinningTable.setAddress(restPositionsVB.buffer.gpuAddress + UInt64(restPositionsVB.offset),
+                                         index: BufferIndex.restPositions.rawValue)
+                skinningTable.setAddress(restNormalsVB.buffer.gpuAddress + UInt64(restNormalsVB.offset),
+                                         index: BufferIndex.restNormals.rawValue)
+
+                if mesh.mtkMesh.vertexBuffers.count > 2 {
+                    let jointIndexVB = mesh.mtkMesh.vertexBuffers[2]
+                    skinningTable.setAddress(jointIndexVB.buffer.gpuAddress + UInt64(jointIndexVB.offset),
+                                             index: BufferIndex.jointIndices.rawValue)
+                }
+                if mesh.mtkMesh.vertexBuffers.count > 3 {
+                    let jointWeightVB = mesh.mtkMesh.vertexBuffers[3]
+                    skinningTable.setAddress(jointWeightVB.buffer.gpuAddress + UInt64(jointWeightVB.offset),
+                                             index: BufferIndex.jointWeights.rawValue)
+                }
+
+                skinningTable.setAddress(debugMesh.positionBuffer.gpuAddress, index: BufferIndex.skinnedPositions.rawValue)
+                skinningTable.setAddress(debugMesh.normalBuffer.gpuAddress, index: BufferIndex.skinnedNormals.rawValue)
+
+                if skinnedIndex < skinningUniformBuffers.count {
+                    skinningTable.setAddress(skinningUniformBuffers[skinnedIndex].gpuAddress, index: BufferIndex.uniforms.rawValue)
+                } else {
+                    var vertexCountU32 = UInt32(vertexCount)
+                    if let uniformBuffer = device.makeBuffer(bytes: &vertexCountU32,
+                                                             length: MemoryLayout<UInt32>.stride,
+                                                             options: .storageModeShared) {
+                        tempUniformBuffers.append(uniformBuffer)
+                        skinningTable.setAddress(uniformBuffer.gpuAddress, index: BufferIndex.uniforms.rawValue)
+                    }
+                }
+
+                computeEncoder.setArgumentTable(skinningTable)
+
+                let threadsPerGrid = MTLSize(width: Int(vertexCount), height: 1, depth: 1)
+                let threadsPerGroup = MTLSize(width: min(Int(vertexCount), skinningPipelineState.maxTotalThreadsPerThreadgroup),
+                                              height: 1,
+                                              depth: 1)
+                computeEncoder.dispatchThreads(threadsPerGrid: threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
+
+                skinnedIndex += 1
+            }
+        }
+
+        computeEncoder.endEncoding()
+        commandBuffer.endCommandBuffer()
+        commandQueue.commit([commandBuffer])
+
+        let event = device.makeSharedEvent()!
+        event.signaledValue = 0
+        commandQueue.signalEvent(event, value: 1)
+        while !event.wait(untilSignaledValue: 1, timeoutMS: 1000) {}
+
+        var jointMatrixCache: [Int: [matrix_float4x4]] = [:]
+
+        for debugMesh in debugMeshes {
+            let mesh = debugMesh.mesh
+            let vertexCount = mesh.mtkMesh.vertexCount
+            let meshLabel = "model \(debugMesh.modelIndex) mesh \(debugMesh.meshIndex)"
+            guard mesh.mtkMesh.vertexBuffers.count > 3 else {
+                print("[\(meshLabel)] Missing joint index/weight buffers. Skipping.")
+                continue
+            }
+
+            let restPositions = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[0].buffer,
+                                                         offset: mesh.mtkMesh.vertexBuffers[0].offset,
+                                                         count: vertexCount)
+            let restNormals = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[1].buffer,
+                                                       offset: mesh.mtkMesh.vertexBuffers[1].offset,
+                                                       count: vertexCount)
+            let jointIndices = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[2].buffer,
+                                                        offset: mesh.mtkMesh.vertexBuffers[2].offset,
+                                                        count: vertexCount)
+            let jointWeights = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[3].buffer,
+                                                        offset: mesh.mtkMesh.vertexBuffers[3].offset,
+                                                        count: vertexCount)
+
+            if restPositions.isEmpty || restNormals.isEmpty || jointIndices.isEmpty || jointWeights.isEmpty {
+                print("[\(meshLabel)] Missing CPU-readable skinning buffers. Skipping.")
+                continue
+            }
+
+            let matrices: [matrix_float4x4]
+            if let cached = jointMatrixCache[debugMesh.modelIndex] {
+                matrices = cached
+            } else if jointMatrixBuffers.indices.contains(debugMesh.modelIndex),
+                      let matrixBuffer = jointMatrixBuffers[debugMesh.modelIndex] {
+                let matrixCount = matrixBuffer.length / MemoryLayout<matrix_float4x4>.stride
+                matrices = SkinningDebug.readBuffer(buffer: matrixBuffer, offset: 0, count: matrixCount)
+                jointMatrixCache[debugMesh.modelIndex] = matrices
+            } else {
+                matrices = []
+            }
+
+            let zeroMatrixCount = SkinningDebug.countZeroMatrices(matrices)
+            if zeroMatrixCount > 0 {
+                print("[\(meshLabel)] Joint matrices: \(zeroMatrixCount)/\(matrices.count) are zero matrices")
+            }
+
+            let cpuResult = SkinningDebug.cpuSkinning(vertexCount: vertexCount,
+                                                      restPositions: restPositions,
+                                                      restNormals: restNormals,
+                                                      jointIndices: jointIndices,
+                                                      jointWeights: jointWeights,
+                                                      jointMatrices: matrices)
+
+            let gpuPositions = SkinningDebug.readBuffer(buffer: debugMesh.positionBuffer, offset: 0, count: vertexCount)
+            let gpuNormals = SkinningDebug.readBuffer(buffer: debugMesh.normalBuffer, offset: 0, count: vertexCount)
+
+            if gpuPositions.isEmpty || gpuNormals.isEmpty {
+                print("[\(meshLabel)] GPU debug output not readable.")
+                continue
+            }
+
+            let cpuZeroPos = SkinningDebug.countZeroVectors(cpuResult.positions, epsilon: epsilon)
+            let cpuZeroNrm = SkinningDebug.countZeroVectors(cpuResult.normals, epsilon: epsilon)
+            let cpuInvalid = SkinningDebug.countInvalidVectors(cpuResult.positions) + SkinningDebug.countInvalidVectors(cpuResult.normals)
+
+            let gpuZeroPos = SkinningDebug.countZeroVectors(gpuPositions, epsilon: epsilon)
+            let gpuZeroNrm = SkinningDebug.countZeroVectors(gpuNormals, epsilon: epsilon)
+            let gpuInvalid = SkinningDebug.countInvalidVectors(gpuPositions) + SkinningDebug.countInvalidVectors(gpuNormals)
+
+            print("[\(meshLabel)] Vertices: \(vertexCount)")
+            print("[\(meshLabel)] CPU zeros pos/nrm: \(cpuZeroPos)/\(cpuZeroNrm), invalid: \(cpuInvalid)")
+            print("[\(meshLabel)] GPU zeros pos/nrm: \(gpuZeroPos)/\(gpuZeroNrm), invalid: \(gpuInvalid)")
+            print("[\(meshLabel)] Weight sum zero: \(cpuResult.stats.zeroWeightCount), sum!=1: \(cpuResult.stats.weightSumOutOfRangeCount), out-of-range joints: \(cpuResult.stats.outOfRangeJointIndexCount)")
+
+            let compareCount = min(cpuResult.positions.count, gpuPositions.count)
+            var posErrors = 0
+            var nrmErrors = 0
+
+            for i in 0..<compareCount {
+                let posDiff = simd_length(cpuResult.positions[i] - gpuPositions[i])
+                if posDiff > epsilon {
+                    posErrors += 1
+                    if posErrors <= logLimit {
+                        print("[\(meshLabel)] POS mismatch v\(i) CPU=\(cpuResult.positions[i]) GPU=\(gpuPositions[i]) Rest=\(restPositions[i])")
+                        print("[\(meshLabel)]   Indices=\(jointIndices[i]) Weights=\(jointWeights[i])")
+                    }
+                }
+                let nrmDiff = simd_length(cpuResult.normals[i] - gpuNormals[i])
+                if nrmDiff > epsilon {
+                    nrmErrors += 1
+                }
+            }
+
+            if posErrors == 0 && nrmErrors == 0 {
+                print("[\(meshLabel)] PASS: CPU and GPU match (epsilon \(epsilon))")
+            } else {
+                print("[\(meshLabel)] FAIL: \(posErrors) position mismatches, \(nrmErrors) normal mismatches")
+            }
+        }
+
+        print("=== Skinning Debug Tests Done ===")
+    }
+}
