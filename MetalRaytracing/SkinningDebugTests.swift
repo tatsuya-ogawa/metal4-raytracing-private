@@ -504,7 +504,7 @@ extension Renderer {
 
             let matrixBuffer = debugMesh.jointMatrixBuffer
             let matrixCount = matrixBuffer.length / MemoryLayout<matrix_float4x4>.stride
-            let matrices = SkinningDebug.readBuffer(buffer: matrixBuffer, offset: 0, count: matrixCount)
+            let matrices: [matrix_float4x4] = SkinningDebug.readBuffer(buffer: matrixBuffer, offset: 0, count: matrixCount)
 
             let zeroMatrixCount = SkinningDebug.countZeroMatrices(matrices)
             if zeroMatrixCount > 0 {
