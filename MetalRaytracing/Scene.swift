@@ -48,6 +48,12 @@ class Scene {
         }
     }
     
+    func setModelRotation(index: Int, angle: Float) {
+        guard index < models.count else { return }
+        models[index].setRotationY(angle: angle)
+        isDirty = true
+    }
+    
     init(size: CGSize, device: MTLDevice) {
         self.camera = Scene.setupCamera(size: size)
         self.cameraTarget = SIMD3<Float>(0.0, 0.0, 0.0)

@@ -714,36 +714,39 @@ class GameViewController: UIViewController {
         displayLink = nil
     }
     
+
+        
     @objc private func updateMovement() {
         guard currentInput != .zero else { return }
+        guard let renderer = renderer else { return }
         
-        // Settings for "Third Person" control
-        // Y -> Forward/Backward Speed
-        // X -> Rotation Speed
+        // Directional Movement Logic
+        // 1. Calculate Joystick Angle
+        // atan2(x, y) results in 0 at Y+, PI/2 at X+, etc. which matches our need if we map to World space relative to Camera.
+        // Joystick Up (Y+) -> 0 radians.
+        let joystickAngle = atan2(currentInput.x, currentInput.y)
         
-        let moveSpeed: Float = 0.1 // Reduced from 0.5
-        let rotateSpeed: Float = 0.02 // Reduced from 0.1
+        // 2. Get Camera Angle
+        let cameraAzimuth = renderer.scene.cameraAzimuth
         
-        let forwardAmount = currentInput.y * moveSpeed
-        let rotateAmount = currentInput.x * rotateSpeed
+        // 3. Target Rotation = CameraAngle + JoystickAngle
+        // Note: Model forward is -Z. Camera azimuth 0 looks at -Z.
+        // If Joystick Up (0 rad), we want to face -Z.
+        // If Camera is rotated 90 deg (PI/2), it looks at -X. Joystick Up should face -X.
+        // So simple addition should work.
+        let targetRotation = cameraAzimuth + joystickAngle
         
-        // For standard "tank" steering:
-        // Input X rotates the character
-        // Input Y moves the character forward/back along ITS facing direction
+        // 4. Update Model
+        // Set rotation to face the direction
+        renderer.scene.setModelRotation(index: playerModelIndex, angle: targetRotation)
         
-        // We already have methods for this
-        if forwardAmount != 0 {
-            renderer?.scene.moveModel(index: playerModelIndex, forward: forwardAmount, right: 0)
-        }
+        // Move forward
+        // Since the model is now constantly facing the move direction, we just move "forward".
+        // Speed depends on stick magnitude
+        let inputMagnitude = simd_length(currentInput)
+        let moveSpeed: Float = 0.1 * inputMagnitude
         
-        if rotateAmount != 0 {
-            // Negative angle usually means Rotate Right (clockwise) in math, checking Model.rotateY implementation
-            // Usually Key Right -> Rotate Right -> Angle ?
-            // Let's assume positive input X (Right) means Rotate Right.
-            // Check previous code: Right Arrow -> negative angle.
-            // So if input.x is positive, we want negative angle.
-            renderer?.scene.rotateModel(index: playerModelIndex, angle: -rotateAmount)
-        }
+        renderer.scene.moveModel(index: playerModelIndex, forward: moveSpeed, right: 0)
     }
 }
 #endif

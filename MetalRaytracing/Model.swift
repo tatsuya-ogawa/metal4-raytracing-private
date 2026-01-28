@@ -262,6 +262,11 @@ class Model {
         updateTransform()
     }
     
+    func setRotationY(angle: Float) {
+        rotation.y = angle
+        updateTransform()
+    }
+    
     static var vertexDescriptor: MDLVertexDescriptor = {
         let vertexDescriptor = MDLVertexDescriptor()
         vertexDescriptor.attributes[0] =
