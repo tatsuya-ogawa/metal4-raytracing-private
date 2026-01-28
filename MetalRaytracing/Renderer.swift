@@ -386,9 +386,17 @@ class Renderer: NSObject {
                         let offset = resourceStride * index
                         guard let encoder = device.makeArgumentEncoder(for: submesh.resources) else { continue }
                         encoder.setArgumentBuffer(resourcesBuffer, offset: offset)
-                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 0)
-                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 1)
-                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 2)
+                        for (resourceIndex, resource) in submesh.resources.enumerated() {
+                            if resourceIndex == 0 {
+                                encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: resourceIndex)
+                                continue
+                            }
+                            if let buffer = resource as? MTLBuffer {
+                                encoder.setBuffer(buffer, offset: 0, index: resourceIndex)
+                            } else if let texture = resource as? MTLTexture {
+                                encoder.setTexture(texture, index: resourceIndex)
+                            }
+                        }
 #if os(macOS)
                         resourcesBuffer.didModifyRange(offset..<(offset + resourceStride))
 #endif
@@ -732,6 +740,9 @@ class Renderer: NSObject {
             for mesh in model.meshes {
                 allocations.append(mesh.vertexBuffer)
                 allocations.append(mesh.normalBuffer)
+                if let texcoordBuffer = mesh.texcoordBuffer {
+                    allocations.append(texcoordBuffer)
+                }
                 if let jointIndexBuffer = mesh.jointIndexBuffer {
                     allocations.append(jointIndexBuffer)
                 }
@@ -741,6 +752,13 @@ class Renderer: NSObject {
                 for submesh in mesh.submeshes {
                     allocations.append(submesh.indexBuffer)
                     allocations.append(submesh.materialBuffer)
+                    allocations.append(submesh.materialTextures.baseColor)
+                    allocations.append(submesh.materialTextures.normal)
+                    allocations.append(submesh.materialTextures.metallic)
+                    allocations.append(submesh.materialTextures.roughness)
+                    allocations.append(submesh.materialTextures.ambientOcclusion)
+                    allocations.append(submesh.materialTextures.emissive)
+                    allocations.append(submesh.materialTextures.opacity)
                 }
             }
         }

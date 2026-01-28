@@ -24,6 +24,10 @@ struct Mesh {
     
     var vertexBuffer: MTLBuffer { mtkMesh.vertexBuffers[0].buffer }
     var normalBuffer: MTLBuffer { mtkMesh.vertexBuffers[1].buffer }
+    var texcoordBuffer: MTLBuffer? {
+        guard mtkMesh.vertexBuffers.count > 4 else { return nil }
+        return mtkMesh.vertexBuffers[4].buffer
+    }
     
     // Optional skinning buffers
     var jointIndexBuffer: MTLBuffer? {
@@ -42,8 +46,19 @@ struct Mesh {
         
         var submeshes: [Submesh] = []
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
+        let texcoordBuffer: MTLBuffer? = {
+            // Mirror the logic of the computed property without using `self`
+            guard mtkMesh.vertexBuffers.count > 4 else { return nil }
+            return mtkMesh.vertexBuffers[4].buffer
+        }()
         for mesh in zip(mdlMesh.submeshes!, mtkMesh.submeshes) {
-            submeshes.append(Submesh(modelName: modelName, mdlSubmesh: mesh.0 as! MDLSubmesh, mtkSubmesh: mesh.1, normalBuffer: normalBuffer, mask: GEOMETRY_MASK_TRIANGLE, on: device))
+            submeshes.append(Submesh(modelName: modelName,
+                                     mdlSubmesh: mesh.0 as! MDLSubmesh,
+                                     mtkSubmesh: mesh.1,
+                                     normalBuffer: normalBuffer,
+                                     texcoordBuffer: texcoordBuffer,
+                                     mask: GEOMETRY_MASK_TRIANGLE,
+                                     on: device))
         }
 
         self.submeshes = submeshes

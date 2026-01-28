@@ -149,9 +149,17 @@ inline float3 alignHemisphereWithNormal(float3 sample, float3 normal) {
 
 struct Resource
 {
-    device float3 *normals;
-    device int *indices;
-    device Material *material;
+    device float3 *normals [[id(0)]];
+    device int *indices [[id(1)]];
+    device Material *material [[id(2)]];
+    device float2 *texcoords [[id(3)]];
+    texture2d<float> baseColorMap [[id(4)]];
+    texture2d<float> normalMap [[id(5)]];
+    texture2d<float> metallicMap [[id(6)]];
+    texture2d<float> roughnessMap [[id(7)]];
+    texture2d<float> aoMap [[id(8)]];
+    texture2d<float> emissiveMap [[id(9)]];
+    texture2d<float> opacityMap [[id(10)]];
 };
 
 [[max_total_threads_per_threadgroup(256)]]
@@ -285,7 +293,17 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource.normals, intersection, resource.indices);
             float3 worldSpaceSurfaceNormal = (objectToWorldSpaceTransform * float4(objectSpaceSurfaceNormal, 0)).xyz;
             worldSpaceSurfaceNormal = normalize(worldSpaceSurfaceNormal);
+            
             float3 surfaceColor = resource.material->baseColor;
+            if (resource.texcoords != nullptr) {
+                float2 uv = interpolateVertexAttribute(resource.texcoords, intersection, resource.indices);
+                uv.y = 1.0 - uv.y; // Match USDZ UV orientation (OpenGL-style).
+                constexpr sampler colorSampler(mip_filter::linear,
+                                               mag_filter::linear,
+                                               min_filter::linear);
+                float4 baseColorSample = float4(resource.baseColorMap.sample(colorSampler, uv));
+                surfaceColor *= baseColorSample.rgb;
+            }
             
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
@@ -437,4 +455,3 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
     motionTex.write(float4(motionVector, 0.0f, 0.0f), tid);
     }
 }
-

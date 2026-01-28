@@ -241,11 +241,19 @@ class Model {
                            offset: 0, bufferIndex: 3)
         jointWeightsAttr.initializationValue = vector_float4(1, 0, 0, 0)
         vertexDescriptor.attributes[3] = jointWeightsAttr
+
+        let texcoordAttr = MDLVertexAttribute(name: MDLVertexAttributeTextureCoordinate,
+                                              format: .float2,
+                                              offset: 0,
+                                              bufferIndex: 4)
+        texcoordAttr.initializationValue = vector_float4(0, 0, 0, 0)
+        vertexDescriptor.attributes[4] = texcoordAttr
         
         vertexDescriptor.layouts[0] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.stride)
         vertexDescriptor.layouts[1] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.stride)
         vertexDescriptor.layouts[2] = MDLVertexBufferLayout(stride: MemoryLayout<UInt16>.stride * 4)
         vertexDescriptor.layouts[3] = MDLVertexBufferLayout(stride: MemoryLayout<Float>.stride * 4)
+        vertexDescriptor.layouts[4] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD2<Float>>.stride)
         return vertexDescriptor
     }()
 }
