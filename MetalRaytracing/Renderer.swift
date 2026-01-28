@@ -408,7 +408,7 @@ class Renderer: NSObject {
             descriptor.accelerationStructureID = primitiveAccelerationStructures[index].gpuResourceID
             descriptor.mask = 0xFF
             descriptor.options = []
-            descriptor.transformationMatrix = .matrix4x4_drop_last_row(mesh.transform)
+            descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
             return descriptor
         }
         
@@ -453,39 +453,20 @@ class Renderer: NSObject {
         let staticAS = staticDescriptors.isEmpty ? [] : commandQueue.buildCompactedAccelerationStructures(for: staticDescriptors, residencySet: commandQueueResidencySet)
         
         // Build UNCOMPACTED AS for skinned meshes (need full size for rebuild)
-        var skinnedAS: [MTLAccelerationStructure] = []
-        for index in skinnedIndices {
-            let mesh = allMeshes[index]
+        let skinnedDescriptors = skinnedIndices.map { index -> MTL4PrimitiveAccelerationStructureDescriptor in
             let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
-            
-            // Get required size (not compacted)
-            let sizes = device.accelerationStructureSizes(descriptor: descriptor)
-            let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
-            asStructure.label = "Skinned Primitive AS \(index)"
-            
-            // Build using legacy command queue (simpler residency handling)
-            let legacyDescriptor = MTLPrimitiveAccelerationStructureDescriptor()
-            legacyDescriptor.geometryDescriptors = mesh.geometryDescriptors
-            
-            let scratchSize = device.accelerationStructureSizes(descriptor: legacyDescriptor).buildScratchBufferSize
-            let scratch = device.makeBuffer(length: scratchSize, options: .storageModePrivate)!
-            
-            let cmdBuffer = legacyCommandQueue.makeCommandBuffer()!
-            let encoder = cmdBuffer.makeAccelerationStructureCommandEncoder()!
-            encoder.build(accelerationStructure: asStructure, descriptor: legacyDescriptor, scratchBuffer: scratch, scratchBufferOffset: 0)
-            encoder.endEncoding()
-            cmdBuffer.commit()
-            cmdBuffer.waitUntilCompleted()
-            
-            skinnedAS.append(asStructure)
+            descriptor.geometryDescriptors = allMeshes[index].geometryDescriptorsMTL4
+            return descriptor
         }
+        
+        let skinnedAS = skinnedDescriptors.isEmpty ? [] : commandQueue.buildAccelerationStructures(for: skinnedDescriptors, residencySet: commandQueueResidencySet)
+
         
         // Merge back in original order
         self.primitiveAccelerationStructures = []
         var staticCursor = 0
         var skinnedCursor = 0
-        for (index, mesh) in allMeshes.enumerated() {
+        for (_, mesh) in allMeshes.enumerated() {
             if mesh.hasSkinning {
                 primitiveAccelerationStructures.append(skinnedAS[skinnedCursor])
                 skinnedCursor += 1
@@ -497,7 +478,7 @@ class Renderer: NSObject {
 
         var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
             var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
-            descriptor.transformationMatrix = .matrix4x4_drop_last_row(mesh.transform)
+            descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
             descriptor.mask = 0xFF
             descriptor.options = []
             descriptor.intersectionFunctionTableOffset = 0
@@ -1008,6 +989,17 @@ class Renderer: NSObject {
     
     private func clampElevation(_ value: Float) -> Float {
         return max(-cameraElevationLimit, min(cameraElevationLimit, value))
+    }
+    
+    // Convert a 4x4 transform matrix to MTLPackedFloat4x3 expected by instance descriptors
+    private func packedFloat4x3(from m: simd_float4x4) -> MTLPackedFloat4x3 {
+        var packed = MTLPackedFloat4x3()
+        // MTLPackedFloat4x3 stores 3 rows of 4 floats each (row-major packing)
+        packed.columns.0 = MTLPackedFloat3(m.columns.0.x, m.columns.0.y, m.columns.0.z)
+        packed.columns.1 = MTLPackedFloat3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
+        packed.columns.2 = MTLPackedFloat3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
+        packed.columns.3 = MTLPackedFloat3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        return packed
     }
 }
 
@@ -1574,3 +1566,4 @@ extension MTL4UpScaleRenderer: FramePresenter {
         self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
 }
+
