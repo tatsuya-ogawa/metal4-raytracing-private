@@ -273,6 +273,17 @@ class GameViewController: UIViewController {
     // UI Elements for visibility toggling
     private var controlsContainer: UIView?
     private var controlsToggleBtn: UIButton?
+    
+
+    
+    // Movement Control
+    private var displayLink: CADisplayLink?
+    private var joystickContainer: UIView?
+    private var joystickStick: UIView?
+    private var joystickCenter: CGPoint = .zero
+    private var activeJoystickTouch: UITouch?
+    
+    private var currentInput: SIMD2<Float> = .zero // x: rotation, y: speed
 
     override func loadView() {
         mtkView = MTKView(frame: .zero)
@@ -314,8 +325,11 @@ class GameViewController: UIViewController {
 //        }
         mtkView.delegate = renderer
 
+        mtkView.delegate = renderer
+        
         setupGestures()
         setupControls()
+        setupJoystick()
     }
 
     private func setupGestures() {
@@ -597,6 +611,139 @@ class GameViewController: UIViewController {
         renderer.zoom(delta: delta)
         gesture.scale = 1.0
         setViewPresetSelection(index: Renderer.ViewPreset.free.rawValue)
+    }
+    
+    // MARK: - Virtual Joystick Implementation
+    
+    private func setupJoystick() {
+        guard let mtkView = mtkView else { return }
+        
+        let containerSize: CGFloat = 120
+        let stickSize: CGFloat = 50
+        
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+        container.layer.cornerRadius = containerSize / 2
+        container.layer.borderWidth = 2
+        container.layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        
+        mtkView.addSubview(container)
+        self.joystickContainer = container
+        
+        let stick = UIView()
+        stick.translatesAutoresizingMaskIntoConstraints = false
+        stick.backgroundColor = UIColor.white.withAlphaComponent(0.8)
+        stick.layer.cornerRadius = stickSize / 2
+        stick.isUserInteractionEnabled = false // Container handles touches
+        
+        container.addSubview(stick)
+        self.joystickStick = stick
+        
+        NSLayoutConstraint.activate([
+            container.widthAnchor.constraint(equalToConstant: containerSize),
+            container.heightAnchor.constraint(equalToConstant: containerSize),
+            container.leadingAnchor.constraint(equalTo: mtkView.safeAreaLayoutGuide.leadingAnchor, constant: 40),
+            container.bottomAnchor.constraint(equalTo: mtkView.safeAreaLayoutGuide.bottomAnchor, constant: -40),
+            
+            stick.widthAnchor.constraint(equalToConstant: stickSize),
+            stick.heightAnchor.constraint(equalToConstant: stickSize),
+            stick.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stick.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+        
+        // Touch handling
+        // Since UIView touches are tricky in a controller, we can use a custom view or gesture recognizers.
+        // A PanGesture is easiest for a joystick.
+        
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleJoystickPan(_:)))
+        container.addGestureRecognizer(pan)
+    }
+    
+    @objc private func handleJoystickPan(_ gesture: UIPanGestureRecognizer) {
+        guard let container = joystickContainer, let stick = joystickStick else { return }
+        
+        let maxRadius = (container.bounds.width - stick.bounds.width) / 2
+        
+        switch gesture.state {
+        case .began, .changed:
+            let translation = gesture.translation(in: container)
+            let center = CGPoint(x: container.bounds.width / 2, y: container.bounds.height / 2)
+            
+            // Calculate distance from center
+            let vector = SIMD2<Float>(Float(translation.x), Float(translation.y))
+            let distance = simd_length(vector)
+            
+            var clampedVector = vector
+            if distance > Float(maxRadius) {
+                clampedVector = simd_normalize(vector) * Float(maxRadius)
+            }
+            
+            // Update stick position
+            stick.transform = CGAffineTransform(translationX: CGFloat(clampedVector.x), y: CGFloat(clampedVector.y))
+            
+            // Normalize input (-1.0 to 1.0)
+            // Invert Y because screen Y is down, but we want Up to be positive forward
+            let normX = clampedVector.x / Float(maxRadius)
+            let normY = -(clampedVector.y / Float(maxRadius))
+            currentInput = SIMD2<Float>(normX, normY)
+            
+            if displayLink == nil {
+                startMovementLoop()
+            }
+            
+        case .ended, .cancelled:
+            UIView.animate(withDuration: 0.2) {
+                stick.transform = .identity
+            }
+            currentInput = .zero
+            stopMovementLoop()
+            
+        default:
+            break
+        }
+    }
+    
+    private func startMovementLoop() {
+        displayLink = CADisplayLink(target: self, selector: #selector(updateMovement))
+        displayLink?.add(to: .main, forMode: .common)
+    }
+    
+    private func stopMovementLoop() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+    
+    @objc private func updateMovement() {
+        guard currentInput != .zero else { return }
+        
+        // Settings for "Third Person" control
+        // Y -> Forward/Backward Speed
+        // X -> Rotation Speed
+        
+        let moveSpeed: Float = 0.1 // Reduced from 0.5
+        let rotateSpeed: Float = 0.02 // Reduced from 0.1
+        
+        let forwardAmount = currentInput.y * moveSpeed
+        let rotateAmount = currentInput.x * rotateSpeed
+        
+        // For standard "tank" steering:
+        // Input X rotates the character
+        // Input Y moves the character forward/back along ITS facing direction
+        
+        // We already have methods for this
+        if forwardAmount != 0 {
+            renderer?.scene.moveModel(index: playerModelIndex, forward: forwardAmount, right: 0)
+        }
+        
+        if rotateAmount != 0 {
+            // Negative angle usually means Rotate Right (clockwise) in math, checking Model.rotateY implementation
+            // Usually Key Right -> Rotate Right -> Angle ?
+            // Let's assume positive input X (Right) means Rotate Right.
+            // Check previous code: Right Arrow -> negative angle.
+            // So if input.x is positive, we want negative angle.
+            renderer?.scene.rotateModel(index: playerModelIndex, angle: -rotateAmount)
+        }
     }
 }
 #endif
