@@ -431,7 +431,29 @@ class Renderer: NSObject {
         
         let allMeshes = scene.models.flatMap(\.meshes)
         
-        // Separate skinned and non-skinned meshes
+        
+        // Initial skinning pass to populate skinned vertex buffers
+        if let commandBuffer = device.makeCommandBuffer(),
+           let allocator = device.makeCommandAllocator() {
+            commandBuffer.label = "Initial Skinning"
+            commandBuffer.beginCommandBuffer(allocator: allocator)
+            
+            // Ensure models are updated to initial state (rest pose or time 0)
+            for model in scene.models {
+                model.update(deltaTime: 0)
+            }
+            performSkinning(commandBuffer: commandBuffer)
+            
+            commandBuffer.endCommandBuffer()
+            commandQueue.commit([commandBuffer])
+            
+            let event = device.makeSharedEvent()!
+            event.signaledValue = 0
+            commandQueue.signalEvent(event, value: 1)
+            while !event.wait(untilSignaledValue: 1, timeoutMS: 1000) {}
+        }
+        
+        // Build compacted AS for static meshes
         var staticIndices: [Int] = []
         var skinnedIndices: [Int] = []
         
@@ -736,16 +758,10 @@ class Renderer: NSObject {
         case isometric
     }
     
-    func updateSkinningAndBLAS(commandBuffer: MTL4CommandBuffer) {
-        // 1. Update Animation Time & Matrices
-        let deltaTime = 1.0 / 60.0 // Fixed for now or pass actual delta
-        for model in scene.models {
-            model.update(deltaTime: deltaTime)
-        }
-        
+    func performSkinning(commandBuffer: MTL4CommandBuffer) {
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         if skinnedMeshes.isEmpty { return }
-        // 2. Dispatch Skinning Kernel
+        
         guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
         computeEncoder.label = "Skinning"
         computeEncoder.setComputePipelineState(skinningPipelineState)
@@ -823,6 +839,17 @@ class Renderer: NSObject {
             }
         }
         computeEncoder.endEncoding()
+    }
+
+    func updateSkinningAndBLAS(commandBuffer: MTL4CommandBuffer) {
+        // 1. Update Animation Time & Matrices
+        let deltaTime = 1.0 / 60.0 // Fixed for now or pass actual delta
+        for model in scene.models {
+            model.update(deltaTime: deltaTime)
+        }
+        
+        // 2. Dispatch Skinning Kernel
+        performSkinning(commandBuffer: commandBuffer)
         
         // 3. Refit BLAS for skinned meshes (faster than rebuild)
         func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
