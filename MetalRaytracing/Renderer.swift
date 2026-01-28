@@ -907,8 +907,16 @@ class Renderer: NSObject {
         let steps = Int(elapsed / skinningDeltaTime)
         let deltaTime = skinningDeltaTime * Double(steps)
         lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
+        var didAdvanceAnimation = false
         for model in scene.models {
             model.update(deltaTime: deltaTime)
+            if model.animation != nil, deltaTime > 0 {
+                didAdvanceAnimation = true
+            }
+        }
+        if didAdvanceAnimation {
+            // Reset accumulation when animation advances to avoid temporal ghosting.
+            frameIndex = 0
         }
         
         // Debug: Print animation time for first skinned model
