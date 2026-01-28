@@ -475,13 +475,13 @@ class Renderer: NSObject {
         let staticAS = staticDescriptors.isEmpty ? [] : commandQueue.buildCompactedAccelerationStructures(for: staticDescriptors, residencySet: commandQueueResidencySet)
         
         // Build UNCOMPACTED AS for skinned meshes (need full size for rebuild)
-        let skinnedDescriptors = skinnedIndices.map { index -> MTL4PrimitiveAccelerationStructureDescriptor in
-            let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            descriptor.geometryDescriptors = allMeshes[index].geometryDescriptorsMTL4
-            return descriptor
+        // Use skinnedVertexBuffers which should now be populated by the initial skinning pass
+        let skinnedDescriptors = skinnedIndices.enumerated().map { (offset, index) -> MTL4PrimitiveAccelerationStructureDescriptor in
+            return makePrimitiveDescriptor(mesh: allMeshes[index], vertexBuffer: skinnedVertexBuffers[offset])
         }
         
         let skinnedAS = skinnedDescriptors.isEmpty ? [] : commandQueue.buildAccelerationStructures(for: skinnedDescriptors, residencySet: commandQueueResidencySet)
+
 
         
         // Merge back in original order
@@ -857,26 +857,7 @@ class Renderer: NSObject {
             return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
         }
         
-        func makePrimitiveDescriptor(mesh: Mesh, vertexBuffer: MTLBuffer) -> MTL4PrimitiveAccelerationStructureDescriptor {
-            let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
-                let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
-                d.vertexBuffer = MTL4BufferRange(bufferAddress: vertexBuffer.gpuAddress, length: UInt64(vertexBuffer.length))
-                d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
-                d.vertexFormat = .float3
-                
-                let ib = submesh.mtkSubmesh.indexBuffer
-                d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
-                d.indexType = submesh.mtkSubmesh.indexType
-                d.triangleCount = submesh.mtkSubmesh.indexCount / 3
-                return d
-            }
-            
-            let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            primitiveDescriptor.geometryDescriptors = descriptors
-            return primitiveDescriptor
-        }
-        
-        // Prepare TLAS refit descriptor (TLAS bounds depend on BLAS bounds).
+        // Ensure the scratch buffer is large enough for refit.
         let instanceRefitDescriptor: MTL4InstanceAccelerationStructureDescriptor? = {
             guard let instanceDescriptorBuffer else { return nil }
             let descriptor = MTL4InstanceAccelerationStructureDescriptor()
@@ -1016,6 +997,25 @@ class Renderer: NSObject {
     
     private func clampElevation(_ value: Float) -> Float {
         return max(-cameraElevationLimit, min(cameraElevationLimit, value))
+    }
+    
+    private func makePrimitiveDescriptor(mesh: Mesh, vertexBuffer: MTLBuffer) -> MTL4PrimitiveAccelerationStructureDescriptor {
+        let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
+            let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
+            d.vertexBuffer = MTL4BufferRange(bufferAddress: vertexBuffer.gpuAddress, length: UInt64(vertexBuffer.length))
+            d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+            d.vertexFormat = .float3
+            
+            let ib = submesh.mtkSubmesh.indexBuffer
+            d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
+            d.indexType = submesh.mtkSubmesh.indexType
+            d.triangleCount = submesh.mtkSubmesh.indexCount / 3
+            return d
+        }
+        
+        let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+        primitiveDescriptor.geometryDescriptors = descriptors
+        return primitiveDescriptor
     }
     
     // Convert a 4x4 transform matrix to MTLPackedFloat4x3 expected by instance descriptors
