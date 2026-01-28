@@ -820,71 +820,67 @@ class Renderer: NSObject {
         return jointCount
     }
     
+    /// Dispatch skinning kernel for all skinned meshes using provided encoder
+    private func dispatchSkinning(computeEncoder: MTL4ComputeCommandEncoder) {
+        computeEncoder.setComputePipelineState(skinningPipelineState)
+        
+        var skinnedIndex = 0
+        for model in scene.models {
+            for mesh in model.meshes where mesh.hasSkinning {
+                guard skinnedIndex < jointMatrixBuffers.count else { continue }
+                
+                // Joint matrices
+                let jointBuffer = jointMatrixBuffers[skinnedIndex]
+                updateSkinningJointMatrices(model: model, mesh: mesh, destinationBuffer: jointBuffer)
+                skinningTable.setAddress(jointBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
+                
+                // Source buffers
+                let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
+                let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
+                skinningTable.setAddress(restPositionsVB.buffer.gpuAddress + UInt64(restPositionsVB.offset),
+                                         index: BufferIndex.restPositions.rawValue)
+                skinningTable.setAddress(restNormalsVB.buffer.gpuAddress + UInt64(restNormalsVB.offset),
+                                         index: BufferIndex.restNormals.rawValue)
+                
+                if mesh.mtkMesh.vertexBuffers.count > 2 {
+                    let jointIndexVB = mesh.mtkMesh.vertexBuffers[2]
+                    skinningTable.setAddress(jointIndexVB.buffer.gpuAddress + UInt64(jointIndexVB.offset),
+                                             index: BufferIndex.jointIndices.rawValue)
+                }
+                if mesh.mtkMesh.vertexBuffers.count > 3 {
+                    let jointWeightVB = mesh.mtkMesh.vertexBuffers[3]
+                    skinningTable.setAddress(jointWeightVB.buffer.gpuAddress + UInt64(jointWeightVB.offset),
+                                             index: BufferIndex.jointWeights.rawValue)
+                }
+                
+                // Destination buffers
+                let destPos = skinnedVertexBuffers[skinnedIndex]
+                let destNrm = skinnedNormalBuffers[skinnedIndex]
+                skinningTable.setAddress(destPos.gpuAddress, index: BufferIndex.skinnedPositions.rawValue)
+                skinningTable.setAddress(destNrm.gpuAddress, index: BufferIndex.skinnedNormals.rawValue)
+                
+                // Uniforms
+                skinningTable.setAddress(skinningUniformBuffers[skinnedIndex].gpuAddress, index: BufferIndex.uniforms.rawValue)
+                
+                // Dispatch
+                computeEncoder.setArgumentTable(skinningTable)
+                let vertexCount = mesh.mtkMesh.vertexCount
+                let threadsPerGrid = MTLSize(width: vertexCount, height: 1, depth: 1)
+                let threadsPerGroup = MTLSize(width: min(vertexCount, skinningPipelineState.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
+                computeEncoder.dispatchThreads(threadsPerGrid: threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
+                
+                skinnedIndex += 1
+            }
+        }
+    }
+    
     func performSkinning(commandBuffer: MTL4CommandBuffer) {
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         if skinnedMeshes.isEmpty { return }
         
         guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
         computeEncoder.label = "Skinning"
-        computeEncoder.setComputePipelineState(skinningPipelineState)
-        
-        var skinnedIndex = 0
-        for (_, model) in scene.models.enumerated() {
-            for mesh in model.meshes {
-                if mesh.hasSkinning {
-                    if skinnedIndex < jointMatrixBuffers.count {
-                        let jointBuffer = jointMatrixBuffers[skinnedIndex]
-                        updateSkinningJointMatrices(model: model, mesh: mesh, destinationBuffer: jointBuffer)
-                        skinningTable.setAddress(jointBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
-                    }
-                    // Bind Source
-                    let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
-                    let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
-                    skinningTable.setAddress(restPositionsVB.buffer.gpuAddress + UInt64(restPositionsVB.offset),
-                                             index: BufferIndex.restPositions.rawValue)
-                    skinningTable.setAddress(restNormalsVB.buffer.gpuAddress + UInt64(restNormalsVB.offset),
-                                             index: BufferIndex.restNormals.rawValue)
-                    
-                    if mesh.mtkMesh.vertexBuffers.count > 2 {
-                        let jointIndexVB = mesh.mtkMesh.vertexBuffers[2]
-                        skinningTable.setAddress(jointIndexVB.buffer.gpuAddress + UInt64(jointIndexVB.offset),
-                                                 index: BufferIndex.jointIndices.rawValue)
-                    }
-                    if mesh.mtkMesh.vertexBuffers.count > 3 {
-                        let jointWeightVB = mesh.mtkMesh.vertexBuffers[3]
-                        skinningTable.setAddress(jointWeightVB.buffer.gpuAddress + UInt64(jointWeightVB.offset),
-                                                 index: BufferIndex.jointWeights.rawValue)
-                    }
-                    
-                    // Bind Destination
-                    let destPos = skinnedVertexBuffers[skinnedIndex]
-                    let destNrm = skinnedNormalBuffers[skinnedIndex]
-                    skinningTable.setAddress(destPos.gpuAddress, index: BufferIndex.skinnedPositions.rawValue)
-                    skinningTable.setAddress(destNrm.gpuAddress, index: BufferIndex.skinnedNormals.rawValue)
-                    
-                    // Uniforms via persistent buffer (avoid lifetime issues)
-                    if skinnedIndex < skinningUniformBuffers.count {
-                        skinningTable.setAddress(skinningUniformBuffers[skinnedIndex].gpuAddress, index: BufferIndex.uniforms.rawValue)
-                    } else {
-                        var vertexCount = UInt32(mesh.mtkMesh.vertexCount)
-                        if let uniformBuffer = device.makeBuffer(bytes: &vertexCount, length: MemoryLayout<UInt32>.stride, options: .storageModeShared) {
-                            skinningTable.setAddress(uniformBuffer.gpuAddress, index: BufferIndex.uniforms.rawValue)
-                        }
-                    }
-                    
-                    // Bind Table
-                    computeEncoder.setArgumentTable(skinningTable)
-                    
-                    // Dispatch
-                    let vertexCount = mesh.mtkMesh.vertexCount
-                    let threadsPerGrid = MTLSize(width: Int(vertexCount), height: 1, depth: 1)
-                    let threadsPerGroup = MTLSize(width: min(Int(vertexCount), skinningPipelineState.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
-                    computeEncoder.dispatchThreads(threadsPerGrid: threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
-                    
-                    skinnedIndex += 1
-                }
-            }
-        }
+        dispatchSkinning(computeEncoder: computeEncoder)
         computeEncoder.endEncoding()
     }
 
@@ -895,10 +891,30 @@ class Renderer: NSObject {
             model.update(deltaTime: deltaTime)
         }
         
-        // 2. Dispatch Skinning Kernel
-        performSkinning(commandBuffer: commandBuffer)
+        // Debug: Print animation time for first skinned model
+        #if DEBUG
+        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
+            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
+        }
+        #endif
         
-        // 3. Refit BLAS for skinned meshes (faster than rebuild)
+        // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
+        let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
+        guard !skinnedMeshes.isEmpty else { return }
+        
+        guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
+        computeEncoder.label = "Skinning + AS Refit"
+        
+        // --- Skinning Pass (using shared helper) ---
+        dispatchSkinning(computeEncoder: computeEncoder)
+        
+        // Barrier to ensure skinning dispatch writes are visible to AS refit
+        // Using intra-pass barrier: wait for dispatch stage to complete before AS operations
+        computeEncoder.barrier(afterEncoderStages: .dispatch,
+                               beforeEncoderStages: .accelerationStructure,
+                               visibilityOptions: .device)
+        
+        // --- AS Refit Pass ---
         func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
             let rangeLength = length ?? (buffer.length - offset)
             return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
@@ -943,9 +959,7 @@ class Renderer: NSObject {
             }
         }
         
-        guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
-        asEncoder.label = "AS Refit"
-        
+        // Use the same encoder for AS refit (no need for separate encoder)
         var flatIndex = 0
         skinnedCursor = 0
         
@@ -969,7 +983,7 @@ class Renderer: NSObject {
                     }
                     
                     let asStructure = primitiveAccelerationStructures[flatIndex]
-                    asEncoder.refit(sourceAccelerationStructure: asStructure,
+                    computeEncoder.refit(sourceAccelerationStructure: asStructure,
                                     descriptor: primitiveDescriptor,
                                     destinationAccelerationStructure: nil,
                                     scratchBuffer: scratchRange,
@@ -993,13 +1007,13 @@ class Renderer: NSObject {
                 scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
             }
             
-            asEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+            computeEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
                             descriptor: instanceRefitDescriptor,
                             destinationAccelerationStructure: nil,
                             scratchBuffer: scratchRange,
                             options: [])
         }
-        asEncoder.endEncoding()
+        computeEncoder.endEncoding()
     }
     @MainActor
     func orbit(deltaX: Float, deltaY: Float) {
