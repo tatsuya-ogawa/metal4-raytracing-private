@@ -107,7 +107,8 @@ private enum SkinningDebug {
                           positions: [SIMD3<Float>],
                           normals: [SIMD3<Float>],
                           to directoryURL: URL) {
-        let fileURL = directoryURL.appendingPathComponent("skinning_cpu_model\(modelIndex)_mesh\(meshIndex).obj")
+        let safeName = mesh.name.isEmpty ? "mesh\(meshIndex)" : mesh.name
+        let fileURL = directoryURL.appendingPathComponent("skinning_cpu_model\(modelIndex)_\(safeName).obj")
         var output = "# Skinning CPU export\n"
 
         output.reserveCapacity(max(positions.count, normals.count) * 64)
@@ -177,8 +178,9 @@ private enum SkinningDebug {
         let vertexBase = vertexOffset
         let normalBase = normalOffset
         let hasNormals = normals.count == positions.count && !normals.isEmpty
+        let safeName = mesh.name.isEmpty ? "mesh\(meshIndex)" : mesh.name
 
-        output.append("o model\(modelIndex)_mesh\(meshIndex)\n")
+        output.append("o model\(modelIndex)_\(safeName)\n")
 
         for p in positions {
             output.append("v \(p.x) \(p.y) \(p.z)\n")
@@ -313,8 +315,8 @@ extension Renderer {
                     debugSkinnedIndex += 1
                     continue
                 }
-                posBuffer.label = "Skinning Debug Positions \(modelIndex):\(meshIndex)"
-                nrmBuffer.label = "Skinning Debug Normals \(modelIndex):\(meshIndex)"
+                posBuffer.label = "Skinning Debug Positions \(modelIndex):\(mesh.name)"
+                nrmBuffer.label = "Skinning Debug Normals \(modelIndex):\(mesh.name)"
                 let jointMatrixBuffer = jointMatrixBuffers[debugSkinnedIndex]
                 debugMeshes.append(DebugMeshRecord(modelIndex: modelIndex,
                                                    meshIndex: meshIndex,
@@ -478,7 +480,8 @@ extension Renderer {
         for debugMesh in debugMeshes {
             let mesh = debugMesh.mesh
             let vertexCount = mesh.mtkMesh.vertexCount
-            let meshLabel = "model \(debugMesh.modelIndex) mesh \(debugMesh.meshIndex)"
+            let safeName = mesh.name.isEmpty ? "mesh\(debugMesh.meshIndex)" : mesh.name
+            let meshLabel = "model \(debugMesh.modelIndex) \(safeName)"
             guard mesh.mtkMesh.vertexBuffers.count > 3 else {
                 print("[\(meshLabel)] Missing joint index/weight buffers. Skipping.")
                 continue

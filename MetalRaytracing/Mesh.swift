@@ -20,6 +20,7 @@ struct Mesh {
     let submeshes: [Submesh]
     let hasSkinning: Bool
     let skinning: MeshSkinningInfo?
+    let name: String
     
     var vertexBuffer: MTLBuffer { mtkMesh.vertexBuffers[0].buffer }
     var normalBuffer: MTLBuffer { mtkMesh.vertexBuffers[1].buffer }
@@ -37,6 +38,7 @@ struct Mesh {
         self.transform = transform
         self.skinning = skinning
         self.hasSkinning = skinning != nil ? true : hasSkinning
+        self.name = mdlMesh.name
         
         var submeshes: [Submesh] = []
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
