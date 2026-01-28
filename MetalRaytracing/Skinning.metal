@@ -22,28 +22,28 @@ kernel void skinningKernel(uint vertexID [[thread_position_in_grid]],
     float3 normal = restNormals[vertexID];
     ushort4 indices = jointIndices[vertexID];
     float4 weights = jointWeights[vertexID];
+    
+    // Only fallback to first joint if weights are effectively zero
+    // Do NOT normalize - use weights as authored in the asset
     float weightSum = weights.x + weights.y + weights.z + weights.w;
-    // Normalize only if weights exceed 1.0 to avoid changing authoring that relies on < 1.0 sums.
-    weights /= weightSum;
+    if (weightSum < 0.0001) {
+        weights = float4(1.0, 0.0, 0.0, 0.0);
+    }
 
     float4 skinnedPos = float4(0.0);
     float3 skinnedNrm = float3(0.0);
 
     // Unroll manually for 4 weights
-    for (int i = 0; i < 4; i++) {
-        float weight = weights[i];
-        if (weight > 0.0) {
-            ushort index = indices[i];
-            float4x4 mat = jointMatrices[index];
-            
-            skinnedPos += weight * (mat * float4(position, 1.0));
-            skinnedNrm += weight * (mat * float4(normal, 0.0)).xyz;
-        }
-    }
-    
-    // Normalize normal if needed (LBS can scale normals)
-    // skinnedNrm = normalize(skinnedNrm); 
+    skinnedPos += weights.x * (jointMatrices[indices.x] * float4(position, 1.0));
+    skinnedPos += weights.y * (jointMatrices[indices.y] * float4(position, 1.0));
+    skinnedPos += weights.z * (jointMatrices[indices.z] * float4(position, 1.0));
+    skinnedPos += weights.w * (jointMatrices[indices.w] * float4(position, 1.0));
+
+    skinnedNrm += weights.x * (jointMatrices[indices.x] * float4(normal, 0.0)).xyz;
+    skinnedNrm += weights.y * (jointMatrices[indices.y] * float4(normal, 0.0)).xyz;
+    skinnedNrm += weights.z * (jointMatrices[indices.z] * float4(normal, 0.0)).xyz;
+    skinnedNrm += weights.w * (jointMatrices[indices.w] * float4(normal, 0.0)).xyz;
 
     skinnedPositions[vertexID] = skinnedPos.xyz;
-    skinnedNormals[vertexID] = skinnedNrm; // normalize(skinnedNrm);
+    skinnedNormals[vertexID] = skinnedNrm;
 }
