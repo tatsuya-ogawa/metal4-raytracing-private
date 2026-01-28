@@ -154,17 +154,14 @@ extension Renderer {
             return
         }
 
-        guard let commandBuffer = device.makeCommandBuffer(),
-              let allocator = device.makeCommandAllocator() else {
-            print("Failed to create MTL4 command buffer/allocator.")
+        guard let commandBuffer = legacyCommandQueue.makeCommandBuffer() else {
+            print("Failed to create legacy command buffer.")
             return
         }
 
         commandBuffer.label = "Skinning Debug"
-        commandBuffer.beginCommandBuffer(allocator: allocator)
-        if let residencySet = commandQueueResidencySet {
-            commandBuffer.useResidencySet(residencySet)
-        }
+        // Note: Legacy command buffer does not use residency sets in the same way, 
+        // relying on standard tracking or setBuffer implicit residency.
 
         guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else {
             print("Failed to create compute encoder for skinning debug.")
@@ -197,7 +194,7 @@ extension Renderer {
 #if os(macOS)
                         matrixBuffer.didModifyRange(0..<(jointCount * stride))
 #endif
-                        skinningTable.setAddress(matrixBuffer.gpuAddress, index: BufferIndex.jointMatrices.rawValue)
+                        computeEncoder.setBuffer(matrixBuffer, offset: 0, index: BufferIndex.jointMatrices.rawValue)
                         hasJointMatricesForModel = true
                     }
                 }
@@ -218,52 +215,47 @@ extension Renderer {
 
                 let restPositionsVB = mesh.mtkMesh.vertexBuffers[0]
                 let restNormalsVB = mesh.mtkMesh.vertexBuffers[1]
-                skinningTable.setAddress(restPositionsVB.buffer.gpuAddress + UInt64(restPositionsVB.offset),
-                                         index: BufferIndex.restPositions.rawValue)
-                skinningTable.setAddress(restNormalsVB.buffer.gpuAddress + UInt64(restNormalsVB.offset),
-                                         index: BufferIndex.restNormals.rawValue)
+                
+                computeEncoder.setBuffer(restPositionsVB.buffer, offset: restPositionsVB.offset, index: BufferIndex.restPositions.rawValue)
+                computeEncoder.setBuffer(restNormalsVB.buffer, offset: restNormalsVB.offset, index: BufferIndex.restNormals.rawValue)
 
                 if mesh.mtkMesh.vertexBuffers.count > 2 {
                     let jointIndexVB = mesh.mtkMesh.vertexBuffers[2]
-                    skinningTable.setAddress(jointIndexVB.buffer.gpuAddress + UInt64(jointIndexVB.offset),
-                                             index: BufferIndex.jointIndices.rawValue)
+                    computeEncoder.setBuffer(jointIndexVB.buffer, offset: jointIndexVB.offset, index: BufferIndex.jointIndices.rawValue)
                 }
                 if mesh.mtkMesh.vertexBuffers.count > 3 {
                     let jointWeightVB = mesh.mtkMesh.vertexBuffers[3]
-                    skinningTable.setAddress(jointWeightVB.buffer.gpuAddress + UInt64(jointWeightVB.offset),
-                                             index: BufferIndex.jointWeights.rawValue)
+                    computeEncoder.setBuffer(jointWeightVB.buffer, offset: jointWeightVB.offset, index: BufferIndex.jointWeights.rawValue)
                 }
 
-                skinningTable.setAddress(debugMesh.positionBuffer.gpuAddress, index: BufferIndex.skinnedPositions.rawValue)
-                skinningTable.setAddress(debugMesh.normalBuffer.gpuAddress, index: BufferIndex.skinnedNormals.rawValue)
+                computeEncoder.setBuffer(debugMesh.positionBuffer, offset: 0, index: BufferIndex.skinnedPositions.rawValue)
+                computeEncoder.setBuffer(debugMesh.normalBuffer, offset: 0, index: BufferIndex.skinnedNormals.rawValue)
 
                 if skinnedIndex < skinningUniformBuffers.count {
-                    skinningTable.setAddress(skinningUniformBuffers[skinnedIndex].gpuAddress, index: BufferIndex.uniforms.rawValue)
+                     computeEncoder.setBuffer(skinningUniformBuffers[skinnedIndex], offset: 0, index: BufferIndex.uniforms.rawValue)
                 } else {
                     var vertexCountU32 = UInt32(vertexCount)
                     if let uniformBuffer = device.makeBuffer(bytes: &vertexCountU32,
                                                              length: MemoryLayout<UInt32>.stride,
                                                              options: .storageModeShared) {
                         tempUniformBuffers.append(uniformBuffer)
-                        skinningTable.setAddress(uniformBuffer.gpuAddress, index: BufferIndex.uniforms.rawValue)
+                        computeEncoder.setBuffer(uniformBuffer, offset: 0, index: BufferIndex.uniforms.rawValue)
                     }
                 }
 
-                computeEncoder.setArgumentTable(skinningTable)
 
                 let threadsPerGrid = MTLSize(width: Int(vertexCount), height: 1, depth: 1)
                 let threadsPerGroup = MTLSize(width: min(Int(vertexCount), skinningPipelineState.maxTotalThreadsPerThreadgroup),
                                               height: 1,
                                               depth: 1)
-                computeEncoder.dispatchThreads(threadsPerGrid: threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
+                computeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerGroup)
 
                 skinnedIndex += 1
             }
         }
 
         computeEncoder.endEncoding()
-        commandBuffer.endCommandBuffer()
-        commandQueue.commit([commandBuffer])
+        commandBuffer.commit()
 
         let event = device.makeSharedEvent()!
         event.signaledValue = 0
