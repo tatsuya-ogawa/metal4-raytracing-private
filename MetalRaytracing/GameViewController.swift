@@ -282,7 +282,7 @@ class GameViewController: UIViewController {
         renderer = newRenderer
 
         renderer.mtkView(mtkView, drawableSizeWillChange: mtkView.drawableSize)
-        renderer.runSkinningDebugTests()
+//        renderer.runSkinningDebugTests()
         mtkView.delegate = renderer
 
         setupGestures()

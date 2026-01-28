@@ -425,7 +425,7 @@ class Renderer: NSObject {
         
         instancedAccelarationStructure = legacyCommandQueue.buildCompactedAccelerationStructure(with: instanceAccelerationStructureDescriptor)!
     }
-    let initialSkinning = false
+    let initialSkinning = true
     func createMTL4AccelerationStructures() {
         // Ensure mesh buffers are resident before building primitive AS
         rebuildResidencySet()
