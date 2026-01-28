@@ -40,7 +40,7 @@ class Renderer: NSObject {
     var skinnedMeshIndices: [Int] = []
 
     // Throttle skinning/BLAS updates to a fixed interval.
-    private let skinningDeltaTime: Double =1.0 / 60.0
+    private let skinningDeltaTime: Double = 1.0 / 60.0
     private var lastSkinningUpdateTime: Double = 0
     
     // We need to rebuild BLAS for these meshes
@@ -910,6 +910,13 @@ class Renderer: NSObject {
         for model in scene.models {
             model.update(deltaTime: deltaTime)
         }
+        
+        // Debug: Print animation time for first skinned model
+        #if DEBUG
+        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
+            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
+        }
+        #endif
                 
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
