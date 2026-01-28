@@ -454,12 +454,29 @@ class Renderer: NSObject {
         
         // Build UNCOMPACTED AS for skinned meshes (need full size for rebuild)
         var skinnedAS: [MTLAccelerationStructure] = []
+        var skinnedBufferCursor = 0
         for index in skinnedIndices {
             let mesh = allMeshes[index]
-            let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-            descriptor.geometryDescriptors = mesh.geometryDescriptorsMTL4
             
-            // Get required size (not compacted)
+            // Use the skinned vertex buffer for size calculation to match rebuild descriptor
+            let skinnedVertexBuffer = skinnedVertexBuffers[skinnedBufferCursor]
+            let descriptors = mesh.submeshes.map { submesh -> MTL4AccelerationStructureTriangleGeometryDescriptor in
+                let d = MTL4AccelerationStructureTriangleGeometryDescriptor()
+                d.vertexBuffer = MTL4BufferRange(bufferAddress: skinnedVertexBuffer.gpuAddress, length: UInt64(skinnedVertexBuffer.length))
+                d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+                d.vertexFormat = .float3
+                
+                let ib = submesh.mtkSubmesh.indexBuffer
+                d.indexBuffer = MTL4BufferRange(bufferAddress: ib.buffer.gpuAddress + UInt64(ib.offset), length: UInt64(ib.length))
+                d.indexType = submesh.mtkSubmesh.indexType
+                d.triangleCount = submesh.mtkSubmesh.indexCount / 3
+                return d
+            }
+            
+            let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+            descriptor.geometryDescriptors = descriptors
+            
+            // Get required size (not compacted) - this now matches the rebuild descriptor
             let sizes = device.accelerationStructureSizes(descriptor: descriptor)
             let asStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
             asStructure.label = "Skinned Primitive AS \(index)"
@@ -479,6 +496,7 @@ class Renderer: NSObject {
             cmdBuffer.waitUntilCompleted()
             
             skinnedAS.append(asStructure)
+            skinnedBufferCursor += 1
         }
         
         // Merge back in original order
@@ -908,7 +926,7 @@ class Renderer: NSObject {
         }
         
         guard let asEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
-        asEncoder.label = "AS Refit"
+        asEncoder.label = "AS Rebuild"
         
         var flatIndex = 0
         skinnedCursor = 0
@@ -921,23 +939,23 @@ class Renderer: NSObject {
                     let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
                     
                     let scratchRange: MTL4BufferRange
-                    if sizes.refitScratchBufferSize == 0 {
+                    // Use buildScratchBufferSize for rebuild instead of refitScratchBufferSize
+                    if sizes.buildScratchBufferSize == 0 {
                         scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
                     } else if let scratchBuffer {
-                        scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+                        scratchRange = bufferRange(scratchBuffer, length: sizes.buildScratchBufferSize)
                     } else {
-                        // No scratch buffer available even though one is required; skip refit safely.
+                        // No scratch buffer available even though one is required; skip rebuild safely.
                         flatIndex += 1
                         skinnedCursor += 1
                         continue
                     }
                     
                     let asStructure = primitiveAccelerationStructures[flatIndex]
-                    asEncoder.refit(sourceAccelerationStructure: asStructure,
+                    // Use rebuild instead of refit - refit cannot change vertex buffer reference
+                    asEncoder.build(destinationAccelerationStructure: asStructure,
                                     descriptor: primitiveDescriptor,
-                                    destinationAccelerationStructure: nil,
-                                    scratchBuffer: scratchRange,
-                                    options: [])
+                                    scratchBuffer: scratchRange)
                     
                     skinnedCursor += 1
                 }
@@ -945,23 +963,22 @@ class Renderer: NSObject {
             }
         }
 
-        // Refit TLAS as well so its bounds reflect the updated BLAS.
+        // Rebuild TLAS as well so its bounds reflect the updated BLAS.
         if let instanceRefitDescriptor, let instancedAccelarationStructure {
             let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
             let scratchRange: MTL4BufferRange
-            if sizes.refitScratchBufferSize == 0 {
+            if sizes.buildScratchBufferSize == 0 {
                 scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
             } else if let scratchBuffer {
-                scratchRange = bufferRange(scratchBuffer, length: sizes.refitScratchBufferSize)
+                scratchRange = bufferRange(scratchBuffer, length: sizes.buildScratchBufferSize)
             } else {
                 scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
             }
             
-            asEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+            // Use rebuild instead of refit for TLAS
+            asEncoder.build(destinationAccelerationStructure: instancedAccelarationStructure,
                             descriptor: instanceRefitDescriptor,
-                            destinationAccelerationStructure: nil,
-                            scratchBuffer: scratchRange,
-                            options: [])
+                            scratchBuffer: scratchRange)
         }
         asEncoder.endEncoding()
     }
