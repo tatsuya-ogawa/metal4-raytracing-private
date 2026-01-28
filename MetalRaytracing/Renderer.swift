@@ -425,32 +425,37 @@ class Renderer: NSObject {
         
         instancedAccelarationStructure = legacyCommandQueue.buildCompactedAccelerationStructure(with: instanceAccelerationStructureDescriptor)!
     }
+    let initialSkinning = false
     func createMTL4AccelerationStructures() {
         // Ensure mesh buffers are resident before building primitive AS
         rebuildResidencySet()
         
         let allMeshes = scene.models.flatMap(\.meshes)
         
-        
-        // Initial skinning pass to populate skinned vertex buffers
-        if let commandBuffer = device.makeCommandBuffer(),
-           let allocator = device.makeCommandAllocator() {
-            commandBuffer.label = "Initial Skinning"
-            commandBuffer.beginCommandBuffer(allocator: allocator)
-            
-            // Ensure models are updated to initial state (rest pose or time 0)
-            for model in scene.models {
-                model.update(deltaTime: 0)
+        if initialSkinning{
+            // Initial skinning pass to populate skinned vertex buffers
+            if let commandBuffer = device.makeCommandBuffer(),
+               let allocator = device.makeCommandAllocator() {
+                commandBuffer.label = "Initial Skinning"
+                commandBuffer.beginCommandBuffer(allocator: allocator)
+                if let residencySet = commandQueueResidencySet {
+                    commandBuffer.useResidencySet(residencySet)
+                }
+                
+                // Ensure models are updated to initial state (rest pose or time 0)
+                for model in scene.models {
+                    model.update(deltaTime: 0)
+                }
+                performSkinning(commandBuffer: commandBuffer)
+                
+                commandBuffer.endCommandBuffer()
+                commandQueue.commit([commandBuffer])
+                
+                let event = device.makeSharedEvent()!
+                event.signaledValue = 0
+                commandQueue.signalEvent(event, value: 1)
+                while !event.wait(untilSignaledValue: 1, timeoutMS: 1000) {}
             }
-            performSkinning(commandBuffer: commandBuffer)
-            
-            commandBuffer.endCommandBuffer()
-            commandQueue.commit([commandBuffer])
-            
-            let event = device.makeSharedEvent()!
-            event.signaledValue = 0
-            commandQueue.signalEvent(event, value: 1)
-            while !event.wait(untilSignaledValue: 1, timeoutMS: 1000) {}
         }
         
         // Build compacted AS for static meshes
@@ -477,6 +482,12 @@ class Renderer: NSObject {
         // Build UNCOMPACTED AS for skinned meshes (need full size for rebuild)
         // Use skinnedVertexBuffers which should now be populated by the initial skinning pass
         let skinnedDescriptors = skinnedIndices.enumerated().map { (offset, index) -> MTL4PrimitiveAccelerationStructureDescriptor in
+            // Fallback to source mesh (T-Pose) if initial skinning is skipped
+            if !initialSkinning {
+                let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+                descriptor.geometryDescriptors = allMeshes[index].geometryDescriptorsMTL4
+                return descriptor
+            }
             return makePrimitiveDescriptor(mesh: allMeshes[index], vertexBuffer: skinnedVertexBuffers[offset])
         }
         
