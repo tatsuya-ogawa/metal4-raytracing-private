@@ -281,18 +281,18 @@ extension Renderer {
                 continue
             }
 
-            let restPositions = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[0].buffer,
-                                                         offset: mesh.mtkMesh.vertexBuffers[0].offset,
-                                                         count: vertexCount)
-            let restNormals = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[1].buffer,
-                                                       offset: mesh.mtkMesh.vertexBuffers[1].offset,
-                                                       count: vertexCount)
-            let jointIndices = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[2].buffer,
-                                                        offset: mesh.mtkMesh.vertexBuffers[2].offset,
-                                                        count: vertexCount)
-            let jointWeights = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[3].buffer,
-                                                        offset: mesh.mtkMesh.vertexBuffers[3].offset,
-                                                        count: vertexCount)
+            let restPositions: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[0].buffer,
+                                                                         offset: mesh.mtkMesh.vertexBuffers[0].offset,
+                                                                         count: vertexCount)
+            let restNormals: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[1].buffer,
+                                                                       offset: mesh.mtkMesh.vertexBuffers[1].offset,
+                                                                       count: vertexCount)
+            let jointIndices: [SIMD4<UInt16>] = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[2].buffer,
+                                                                          offset: mesh.mtkMesh.vertexBuffers[2].offset,
+                                                                          count: vertexCount)
+            let jointWeights: [SIMD4<Float>] = SkinningDebug.readBuffer(buffer: mesh.mtkMesh.vertexBuffers[3].buffer,
+                                                                        offset: mesh.mtkMesh.vertexBuffers[3].offset,
+                                                                        count: vertexCount)
 
             if restPositions.isEmpty || restNormals.isEmpty || jointIndices.isEmpty || jointWeights.isEmpty {
                 print("[\(meshLabel)] Missing CPU-readable skinning buffers. Skipping.")
@@ -323,8 +323,8 @@ extension Renderer {
                                                       jointWeights: jointWeights,
                                                       jointMatrices: matrices)
 
-            let gpuPositions = SkinningDebug.readBuffer(buffer: debugMesh.positionBuffer, offset: 0, count: vertexCount)
-            let gpuNormals = SkinningDebug.readBuffer(buffer: debugMesh.normalBuffer, offset: 0, count: vertexCount)
+            let gpuPositions: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: debugMesh.positionBuffer, offset: 0, count: vertexCount)
+            let gpuNormals: [SIMD3<Float>] = SkinningDebug.readBuffer(buffer: debugMesh.normalBuffer, offset: 0, count: vertexCount)
 
             if gpuPositions.isEmpty || gpuNormals.isEmpty {
                 print("[\(meshLabel)] GPU debug output not readable.")
