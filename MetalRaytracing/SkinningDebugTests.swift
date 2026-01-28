@@ -286,6 +286,82 @@ private enum SkinningDebug {
         }
         return count
     }
+
+    static func checkGeometricConsistency(mesh: Mesh, positions: [SIMD3<Float>], normals: [SIMD3<Float>], logLimit: Int = 10) {
+        print("--- Geometric Consistency Check: \(mesh.name) ---")
+        var inconsistencies = 0
+        var zeroNormals = 0
+        var flippedNormals = 0
+        
+        for submesh in mesh.mtkMesh.submeshes {
+            let indices = readIndexBuffer(buffer: submesh.indexBuffer.buffer,
+                                          offset: submesh.indexBuffer.offset,
+                                          count: submesh.indexCount,
+                                          indexType: submesh.indexType)
+            guard !indices.isEmpty else { continue }
+            
+            var i = 0
+            while i + 2 < indices.count {
+                let idx0 = Int(indices[i])
+                let idx1 = Int(indices[i+1])
+                let idx2 = Int(indices[i+2])
+                
+                if idx0 >= positions.count || idx1 >= positions.count || idx2 >= positions.count {
+                    i += 3; continue
+                }
+                
+                let v0 = positions[idx0]
+                let v1 = positions[idx1]
+                let v2 = positions[idx2]
+                
+                let edge1 = v1 - v0
+                let edge2 = v2 - v0
+                let crossProd = simd_cross(edge1, edge2)
+                let area = simd_length(crossProd)
+                
+                if area < 1e-6 {
+                    // Degenerate triangle, skip
+                    i += 3
+                    continue
+                }
+                
+                let faceNormal = normalize(crossProd)
+                
+                // key: index in positions/normals
+                for idx in [idx0, idx1, idx2] {
+                    let n = normals[idx]
+                    let len = simd_length(n)
+                    
+                    if len < 0.001 {
+                        if zeroNormals < logLimit {
+                            print("Zero Normal at vertex \(idx): \(n)")
+                        }
+                        zeroNormals += 1
+                    } else {
+                        // Check alignment with face normal
+                        let dot = simd_dot(normalize(n), faceNormal)
+                        if dot < 0.0 {
+                            if flippedNormals < logLimit {
+                                print("Flipped Normal at vertex \(idx) (dot: \(dot)): Face=\(faceNormal), Vertex=\(n)")
+                            }
+                            flippedNormals += 1
+                        }
+                    }
+                }
+                i += 3
+            }
+        }
+        
+        if zeroNormals > 0 {
+            print("WARNING: Found \(zeroNormals) zero normals")
+        }
+        if flippedNormals > 0 {
+            print("WARNING: Found \(flippedNormals) normals opposing face normal")
+        }
+        if zeroNormals == 0 && flippedNormals == 0 {
+            print("Geometric check passed: Normals seem consistent with geometry.")
+        }
+    }
 }
 
 extension Renderer {
@@ -599,7 +675,11 @@ extension Renderer {
                 print("[\(meshLabel)] PASS: CPU and GPU match (epsilon \(epsilon))")
             } else {
                 print("[\(meshLabel)] FAIL: \(posErrors) position mismatches, \(nrmErrors) normal mismatches")
+                print("[\(meshLabel)] FAIL: \(posErrors) position mismatches, \(nrmErrors) normal mismatches")
             }
+            
+            // Geometric Consistency Check
+            SkinningDebug.checkGeometricConsistency(mesh: mesh, positions: cpuResult.positions, normals: cpuResult.normals)
         }
 
         if let exportDirectory {
