@@ -913,9 +913,9 @@ class Renderer: NSObject {
         
         // Debug: Print animation time for first skinned model
         #if DEBUG
-        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
-            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
-        }
+//        if let firstModel = scene.models.first(where: { $0.animation != nil }) {
+//            print("[Skinning] Animation time: \(firstModel.currentTime), jointMatrices count: \(firstModel.jointMatrices.count)")
+//        }
         #endif
                 
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
@@ -930,9 +930,9 @@ class Renderer: NSObject {
         
         // Barrier to ensure skinning dispatch writes are visible to AS refit
         // Using intra-pass barrier: wait for dispatch stage to complete before AS operations
-        computeEncoder.barrier(afterEncoderStages: .dispatch,
-                               beforeEncoderStages: .accelerationStructure,
-                               visibilityOptions: .device)
+//        computeEncoder.barrier(afterEncoderStages: .dispatch,
+//                               beforeEncoderStages: .accelerationStructure,
+//                               visibilityOptions: .device)
         
         // --- AS Refit Pass ---
         func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
