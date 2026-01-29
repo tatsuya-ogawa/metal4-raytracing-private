@@ -135,11 +135,21 @@ class GameViewController: NSViewController {
         modeSegment.selectedSegment = 0 // Default World
         viewModeControl = modeSegment
         
+        // Debug Texture control
+        let debugLabel = NSTextField(labelWithString: "Debug View:")
+        debugLabel.font = NSFont.systemFont(ofSize: 12)
+        
+        let debugPopup = NSPopUpButton()
+        debugPopup.addItems(withTitles: ["None", "Base Color", "Normal", "Roughness", "Metallic", "AO", "Emission"])
+        debugPopup.selectItem(at: 0)
+        debugPopup.target = self
+        debugPopup.action = #selector(debugTextureChanged(_:))
+        
         let hint = NSTextField(labelWithString: "Drag: Orbit  Pinch: Zoom  M: Toggle MetalFX")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -230,6 +240,11 @@ class GameViewController: NSViewController {
                  renderer.cameraDistance = 5.0
             }
         }
+    }
+    
+    @objc private func debugTextureChanged(_ sender: NSPopUpButton) {
+        guard let renderer = renderer else { return }
+        renderer.debugTextureMode = Int32(sender.indexOfSelectedItem)
     }
     
     override var acceptsFirstResponder: Bool { return true }
@@ -502,7 +517,37 @@ class GameViewController: UIViewController {
         modeContainer.addArrangedSubview(modeLabel)
         modeContainer.addArrangedSubview(modeSegment)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
+        // Debug Texture Control (iOS)
+        let debugContainer = UIStackView()
+        debugContainer.axis = .horizontal
+        debugContainer.spacing = 8
+        debugContainer.alignment = .center
+        
+        let debugLabel = UILabel()
+        debugLabel.text = "Debug"
+        debugLabel.font = UIFont.systemFont(ofSize: 13)
+        debugLabel.textColor = .label
+        
+        let debugButton = UIButton(type: .system)
+        debugButton.setTitle("None", for: .normal)
+        debugButton.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        debugButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        debugButton.showsMenuAsPrimaryAction = true
+        
+        let debugTitles = ["None", "Base Color", "Normal", "Roughness", "Metallic", "AO", "Emission"]
+        let debugActions = debugTitles.enumerated().map { index, title in
+            UIAction(title: title, state: index == 0 ? .on : .off) { [weak self] _ in
+                guard let self = self else { return }
+                self.renderer?.debugTextureMode = Int32(index)
+                debugButton.setTitle(title, for: .normal)
+            }
+        }
+        debugButton.menu = UIMenu(children: debugActions)
+        
+        debugContainer.addArrangedSubview(debugLabel)
+        debugContainer.addArrangedSubview(debugButton)
+
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading

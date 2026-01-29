@@ -108,6 +108,7 @@ struct Uniforms {
   int maxBounces;
   struct Camera camera;
   struct Camera previousCamera;
+  int debugTextureMode;
 };
 
 struct Material {
@@ -121,6 +122,20 @@ struct Material {
 };
 
 #define MATERIAL_TEXTURE_BASECOLOR (1u << 0)
-#define MATERIAL_TEXTURE_NORMAL    (1u << 1)
+#define MATERIAL_TEXTURE_NORMAL (1u << 1)
+#define MATERIAL_TEXTURE_ROUGHNESS (1u << 2)
+#define MATERIAL_TEXTURE_METALLIC (1u << 3)
+#define MATERIAL_TEXTURE_AO (1u << 4)
+#define MATERIAL_TEXTURE_EMISSION (1u << 5)
+
+typedef NS_ENUM(NSInteger, DebugTextureMode) {
+  DebugTextureModeNone = 0,
+  DebugTextureModeBaseColor = 1,
+  DebugTextureModeNormal = 2,
+  DebugTextureModeRoughness = 3,
+  DebugTextureModeMetallic = 4,
+  DebugTextureModeAO = 5,
+  DebugTextureModeEmission = 6
+};
 
 #endif /* ShaderTypes_h */

@@ -156,6 +156,10 @@ struct Resource
     device float2 *uvs [[id(4)]];
     texture2d<float> baseColorMap [[id(5)]];
     texture2d<float> normalMap [[id(6)]];
+    texture2d<float> roughnessMap [[id(7)]];
+    texture2d<float> metallicMap [[id(8)]];
+    texture2d<float> aoMap [[id(9)]];
+    texture2d<float> emissionMap [[id(10)]];
 };
 
 inline bool computeTangentBasis(device float3 *positions,
@@ -339,10 +343,59 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
             }
             
+            // Texture Sampler
+            constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
+            
+            // Sample Textures
+            float4 baseColorSample = float4(1.0f);
             if (hasBaseColorMap) {
-                constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
-                float4 textureColor = resource.baseColorMap.sample(sampler, texCoord);
-                surfaceColor *= textureColor.rgb;
+                 baseColorSample = resource.baseColorMap.sample(sampler, texCoord);
+                 surfaceColor *= baseColorSample.rgb;
+            }
+            
+            // New PBR Textures
+            float roughness = 1.0f;
+            if ((textureFlags & MATERIAL_TEXTURE_ROUGHNESS) != 0) {
+                roughness = resource.roughnessMap.sample(sampler, texCoord).x;
+            }
+            
+            float metallic = 0.0f;
+            if ((textureFlags & MATERIAL_TEXTURE_METALLIC) != 0) {
+                metallic = resource.metallicMap.sample(sampler, texCoord).x;
+            }
+            
+            float ao = 1.0f;
+            if ((textureFlags & MATERIAL_TEXTURE_AO) != 0) {
+                ao = resource.aoMap.sample(sampler, texCoord).x;
+            }
+            
+            float3 emission = float3(0.0f);
+            if ((textureFlags & MATERIAL_TEXTURE_EMISSION) != 0) {
+                emission = resource.emissionMap.sample(sampler, texCoord).xyz;
+            }
+            
+            // Debug Visualization
+            if (uniforms.debugTextureMode != DebugTextureModeNone) {
+                float3 debugColor = float3(0.0f);
+                if (uniforms.debugTextureMode == DebugTextureModeBaseColor) {
+                    debugColor = hasBaseColorMap ? baseColorSample.rgb : float3(1.0f, 0.0f, 1.0f); // Magenta if missing
+                } else if (uniforms.debugTextureMode == DebugTextureModeNormal) {
+                    if (hasNormalMap) {
+                         debugColor = resource.normalMap.sample(sampler, texCoord).xyz;
+                    } else {
+                         debugColor = float3(0.5f, 0.5f, 1.0f); // Flat normal
+                    }
+                } else if (uniforms.debugTextureMode == DebugTextureModeRoughness) {
+                    debugColor = float3(roughness);
+                } else if (uniforms.debugTextureMode == DebugTextureModeMetallic) {
+                    debugColor = float3(metallic);
+                } else if (uniforms.debugTextureMode == DebugTextureModeAO) {
+                    debugColor = float3(ao);
+                } else if (uniforms.debugTextureMode == DebugTextureModeEmission) {
+                    debugColor = emission;
+                }
+                accumulatedColor = debugColor;
+                break; // Exit bounce loop for debug view
             }
             
             float3 shadingNormal = worldSpaceSurfaceNormal;
@@ -354,7 +407,6 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                     worldT = normalize(worldT - worldSpaceSurfaceNormal * dot(worldT, worldSpaceSurfaceNormal));
                     float3 worldBOrtho = normalize(cross(worldSpaceSurfaceNormal, worldT));
                     
-                    constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
                     float3 nMap = resource.normalMap.sample(sampler, texCoord).xyz * 2.0f - 1.0f;
                     shadingNormal = normalize(nMap.x * worldT + nMap.y * worldBOrtho + nMap.z * worldSpaceSurfaceNormal);
                 }

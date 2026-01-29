@@ -126,6 +126,12 @@ class Renderer: NSObject {
         }
     }
     
+    var debugTextureMode: Int32 = 0 {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    
     var uniformBuffer: MTLBuffer!
     var resourcesBuffer: MTLBuffer!
     var instanceDescriptorBuffer: MTLBuffer!
@@ -623,7 +629,9 @@ class Renderer: NSObject {
         uniforms.pointee.blocksWide = ((uniforms.pointee.width) + 15) / 16
         uniforms.pointee.frameIndex = frameIndex
         uniforms.pointee.samplesPerPixel = samplesPerPixel
+        uniforms.pointee.samplesPerPixel = samplesPerPixel
         uniforms.pointee.maxBounces = maxBounces
+        uniforms.pointee.debugTextureMode = debugTextureMode
         frameIndex += 1
         
         // Save current camera for next frame
