@@ -43,6 +43,7 @@
 /* Begin PBXFileReference section */
 		09139FC22F2867E200CC8CE3 /* Skinning.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Skinning.metal; sourceTree = "<group>"; };
 		09139FC52F29BC2600CC8CE3 /* SkinningDebugTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkinningDebugTests.swift; sourceTree = "<group>"; };
+		09139FF32F2C1FAE00CC8CE3 /* MetalRaytracing-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "MetalRaytracing-iOS.entitlements"; sourceTree = "<group>"; };
 		8E90E4AF278C8505008FE76D /* MetalRaytracing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MetalRaytracing.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8E90E4B2278C8505008FE76D /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		8E90E4B4278C8505008FE76D /* GameViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameViewController.swift; sourceTree = "<group>"; };
@@ -84,6 +85,7 @@
 		8E90E4A6278C8505008FE76D = {
 			isa = PBXGroup;
 			children = (
+				09139FF32F2C1FAE00CC8CE3 /* MetalRaytracing-iOS.entitlements */,
 				8E90E4D4278C8A6F008FE76D /* AssetResources */,
 				8E90E4B1278C8505008FE76D /* MetalRaytracing */,
 				8E90E4B0278C8505008FE76D /* Products */,
@@ -279,6 +281,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "MetalRaytracing-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -311,6 +314,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "MetalRaytracing-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
