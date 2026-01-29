@@ -585,6 +585,25 @@ class Renderer: NSObject {
     }
     
     func updateUniforms(size: CGSize) {
+        if viewMode == .tps {
+            if scene.models.indices.contains(playerModelIndex) {
+                 let player = scene.models[playerModelIndex]
+                 // Target is player position + some height (e.g. 1.0 for center of body)
+                 cameraTarget = player.position + SIMD3<Float>(0, 1.0, 0)
+            }
+        } else {
+            // In World mode, we might want to default to (0,0,0) or keep existing. 
+            // The original logic just used 'scene.cameraTarget' which was initialized to (0,0,0).
+            // But if we switched FROM tps, we might want to reset or stay.
+            // Let's reset to scene.cameraTarget (0,0,0) if we want "original".
+            // However, scene.cameraTarget is not updated by orbit. Orbit updates renderer.camera[Azimuth/etc].
+            // cameraTarget is a property of Renderer now (copied from scene in init).
+            // Let's just not force it in World mode, but ensure it's (0,0,0) if we want "World" to mean "Center".
+            // For now, let's reset it to (0,0,0) only if we strictly want "World Original".
+            // Since the user said "world(original one)", I'll assume they mean looking at origin.
+            cameraTarget = SIMD3<Float>(0, 0, 0)
+        }
+
         scene.updateUniforms(size: size,
                              target: cameraTarget,
                              azimuth: cameraAzimuth,
@@ -812,6 +831,19 @@ class Renderer: NSObject {
         case bottom
         case isometric
     }
+
+    enum ViewMode {
+        case world
+        case tps
+    }
+    
+    var viewMode: ViewMode = .world {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    
+    var playerModelIndex: Int = 0
     
     @discardableResult
     func updateSkinningJointMatrices(model: Model, mesh: Mesh, destinationBuffer: MTLBuffer) -> Int {
@@ -1121,6 +1153,7 @@ class Renderer: NSObject {
     }
     @MainActor
     func orbit(deltaX: Float, deltaY: Float) {
+        if viewMode == .tps { return }
         let sensitivity: Float = 0.005
         cameraAzimuth += deltaX * sensitivity
         cameraElevation = clampElevation(cameraElevation + deltaY * sensitivity)

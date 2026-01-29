@@ -17,6 +17,7 @@ class GameViewController: NSViewController {
     private var viewPresetPopup: NSPopUpButton?
     private var upscalerControl: NSSegmentedControl?
     private var scaleControl: NSPopUpButton?
+    private var viewModeControl: NSSegmentedControl?
     var playerModelIndex: Int = 0
 
     override func viewDidLoad() {
@@ -126,11 +127,19 @@ class GameViewController: NSViewController {
         scalePopup.action = #selector(renderScaleChanged(_:))
         scaleControl = scalePopup
         
+        // Camera Mode control
+        let modeLabel = NSTextField(labelWithString: "Camera Mode:")
+        modeLabel.font = NSFont.systemFont(ofSize: 12)
+        
+        let modeSegment = NSSegmentedControl(labels: ["World", "TPS"], trackingMode: .selectOne, target: self, action: #selector(viewModeChanged(_:)))
+        modeSegment.selectedSegment = 0 // Default World
+        viewModeControl = modeSegment
+        
         let hint = NSTextField(labelWithString: "Drag: Orbit  Pinch: Zoom  M: Toggle MetalFX")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -206,6 +215,22 @@ class GameViewController: NSViewController {
         }
         renderer.renderScale = scale
     }
+
+    @objc private func viewModeChanged(_ sender: NSSegmentedControl) {
+        guard let renderer = renderer else { return }
+        if sender.selectedSegment == 0 {
+            renderer.viewMode = .world
+        } else {
+            renderer.viewMode = .tps
+            // Snap to back of character
+            if renderer.scene.models.indices.contains(renderer.playerModelIndex) {
+                 let player = renderer.scene.models[renderer.playerModelIndex]
+                 renderer.cameraAzimuth = player.rotation.y
+                 renderer.cameraElevation = 0.2
+                 renderer.cameraDistance = 5.0
+            }
+        }
+    }
     
     override var acceptsFirstResponder: Bool { return true }
     
@@ -269,6 +294,7 @@ class GameViewController: UIViewController {
     private var viewPresetButton: UIButton?
     private var upscalerControl: UISegmentedControl?
     private var scaleControl: UISegmentedControl?
+    private var viewModeControl: UISegmentedControl?
     
     // UI Elements for visibility toggling
     private var controlsContainer: UIView?
@@ -457,7 +483,26 @@ class GameViewController: UIViewController {
         hint.font = UIFont.systemFont(ofSize: 11)
         hint.textColor = .secondaryLabel
 
-        let stack = UIStackView(arrangedSubviews: [title, button, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
+        // Camera Mode control
+        let modeContainer = UIStackView()
+        modeContainer.axis = .horizontal
+        modeContainer.spacing = 8
+        modeContainer.alignment = .center
+        
+        let modeLabel = UILabel()
+        modeLabel.text = "Mode"
+        modeLabel.font = UIFont.systemFont(ofSize: 13)
+        modeLabel.textColor = .label
+        
+        let modeSegment = UISegmentedControl(items: ["World", "TPS"])
+        modeSegment.selectedSegmentIndex = 0 // Default World
+        modeSegment.addTarget(self, action: #selector(viewModeChanged(_:)), for: .valueChanged)
+        self.viewModeControl = modeSegment
+        
+        modeContainer.addArrangedSubview(modeLabel)
+        modeContainer.addArrangedSubview(modeSegment)
+
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -592,6 +637,22 @@ class GameViewController: UIViewController {
         if let container = sender.superview,
            let label = container.viewWithTag(997) as? UILabel {
             label.text = "Render Scale: \(labelText)"
+        }
+    }
+    
+    @objc private func viewModeChanged(_ sender: UISegmentedControl) {
+        guard let renderer = renderer else { return }
+        if sender.selectedSegmentIndex == 0 {
+            renderer.viewMode = .world
+        } else {
+            renderer.viewMode = .tps
+            // Snap to back of character
+            if renderer.scene.models.indices.contains(renderer.playerModelIndex) {
+                 let player = renderer.scene.models[renderer.playerModelIndex]
+                 renderer.cameraAzimuth = player.rotation.y
+                 renderer.cameraElevation = 0.2
+                 renderer.cameraDistance = 3.0
+            }
         }
     }
 
