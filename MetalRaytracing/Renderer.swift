@@ -229,7 +229,7 @@ class Renderer: NSObject {
         if canUseMTL4AccelerationStructures(device: device){
             createMTL4AccelerationStructures()
         }else{
-            createAccelerationStructures()
+            createLegacyAccelerationStructures()
         }
         
         mtkView(metalView, drawableSizeWillChange: size)
@@ -430,7 +430,7 @@ class Renderer: NSObject {
         scratchBuffer?.label = "AS Scractch Buffer"
     }
     
-    func createAccelerationStructures() {
+    func createLegacyAccelerationStructures() {
         let primitiveAccelerationStructureDescriptors = scene.models.flatMap(\.meshes).map { mesh -> MTLPrimitiveAccelerationStructureDescriptor in
             let descriptor = MTLPrimitiveAccelerationStructureDescriptor()
             descriptor.geometryDescriptors = mesh.geometryDescriptors
@@ -840,10 +840,6 @@ class Renderer: NSObject {
         uniformBufferIndex = (uniformBufferIndex + 1) % maxFramesInFlight
         updateUniforms(size: size)
     }
-    
-    
-    
-    
     
     enum ViewPreset: Int {
         case free = 0
