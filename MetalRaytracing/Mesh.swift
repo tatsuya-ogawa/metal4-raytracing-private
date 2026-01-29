@@ -33,6 +33,11 @@ struct Mesh {
          return mtkMesh.vertexBuffers.count > 3 ? mtkMesh.vertexBuffers[3].buffer : nil
     }
     
+    // Optional texture coordinate buffer
+    var uvBuffer: MTLBuffer? {
+         return mtkMesh.vertexBuffers.count > 4 ? mtkMesh.vertexBuffers[4].buffer : nil
+    }
+    
     init(modelName: String, mdlMesh: MDLMesh, mtkMesh: MTKMesh, transform: matrix_float4x4, hasSkinning: Bool, skinning: MeshSkinningInfo? = nil, on device: MTLDevice) {
         self.mtkMesh = mtkMesh
         self.transform = transform
@@ -42,8 +47,10 @@ struct Mesh {
         
         var submeshes: [Submesh] = []
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
+        let uvBuffer = mtkMesh.vertexBuffers.count > 4 ? mtkMesh.vertexBuffers[4].buffer : nil
+        
         for mesh in zip(mdlMesh.submeshes!, mtkMesh.submeshes) {
-            submeshes.append(Submesh(modelName: modelName, mdlSubmesh: mesh.0 as! MDLSubmesh, mtkSubmesh: mesh.1, normalBuffer: normalBuffer, mask: GEOMETRY_MASK_TRIANGLE, on: device))
+            submeshes.append(Submesh(modelName: modelName, mdlSubmesh: mesh.0 as! MDLSubmesh, mtkSubmesh: mesh.1, normalBuffer: normalBuffer, uvBuffer: uvBuffer, mask: GEOMETRY_MASK_TRIANGLE, on: device))
         }
 
         self.submeshes = submeshes

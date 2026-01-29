@@ -149,9 +149,11 @@ inline float3 alignHemisphereWithNormal(float3 sample, float3 normal) {
 
 struct Resource
 {
-    device float3 *normals;
-    device int *indices;
-    device Material *material;
+    device float3 *normals [[id(0)]];
+    device int *indices [[id(1)]];
+    device Material *material [[id(2)]];
+    device float2 *uvs [[id(3)]];
+    texture2d<float> baseColorMap [[id(4)]];
 };
 
 [[max_total_threads_per_threadgroup(256)]]
@@ -289,7 +291,13 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             if (length(objectSpaceSurfaceNormal) < 1e-10f) {
                 worldSpaceSurfaceNormal = -ray.direction;
             }
-            float3 surfaceColor = resource.material->baseColor;
+            
+            // Sample Texture
+            float2 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
+            constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
+            float4 textureColor = resource.baseColorMap.sample(sampler, texCoord);
+            
+            float3 surfaceColor = resource.material->baseColor * textureColor.rgb;
             
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);

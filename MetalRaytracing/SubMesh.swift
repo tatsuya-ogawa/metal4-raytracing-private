@@ -14,17 +14,72 @@ class Submesh {
     let normalBuffer: MTLBuffer
     let indexBuffer: MTLBuffer
     let materialBuffer: MTLBuffer
+    let uvBuffer: MTLBuffer?
+    let baseColorTexture: MTLTexture
+    
     let mask: Int32
     
     var resources: [MTLResource] {
-        [normalBuffer, indexBuffer, materialBuffer]
+        var res: [MTLResource] = [normalBuffer, indexBuffer, materialBuffer]
+        if let uvBuffer = uvBuffer {
+            res.append(uvBuffer)
+        } else {
+            // Fill the slot with a dummy buffer (reuse normalBuffer) to maintain index alignment for shader
+            res.append(normalBuffer)
+        }
+        res.append(baseColorTexture)
+        return res
     }
     
-    init(modelName: String, mdlSubmesh: MDLSubmesh, mtkSubmesh: MTKSubmesh, normalBuffer: MTLBuffer, mask: Int32, on device: MTLDevice) {
+    init(modelName: String, mdlSubmesh: MDLSubmesh, mtkSubmesh: MTKSubmesh, normalBuffer: MTLBuffer, uvBuffer: MTLBuffer?, mask: Int32, on device: MTLDevice) {
         self.mtkSubmesh = mtkSubmesh
         self.material = Material(material: mdlSubmesh.material)
         self.normalBuffer = normalBuffer
+        self.uvBuffer = uvBuffer
         self.normalBuffer.label = "\(modelName) Normals"
+        if let uvBuffer = uvBuffer {
+            uvBuffer.label = "\(modelName) UVs"
+        }
+        
+        // Load Texture
+        let textureLoader = MTKTextureLoader(device: device)
+        var texture: MTLTexture? = nil
+        if let material = mdlSubmesh.material,
+           let baseColorProperty = material.property(with: .baseColor),
+           baseColorProperty.type == .string || baseColorProperty.type == .URL,
+           let source = baseColorProperty.urlValue ?? (baseColorProperty.stringValue != nil ? URL(string: baseColorProperty.stringValue!) : nil) {
+            
+            do {
+                let options: [MTKTextureLoader.Option : Any] = [
+                    .generateMipmaps: true,
+                    .textureUsage: MTLTextureUsage.shaderRead.rawValue,
+                    .textureStorageMode: MTLStorageMode.private.rawValue
+                ]
+                texture = try textureLoader.newTexture(URL: source, options: options)
+            } catch {
+                print("Failed to load texture for \(modelName): \(error)")
+                // Fallback attempt: check bundle resources if the URL seems relative
+                let filename = source.lastPathComponent
+                if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
+                    try? texture = textureLoader.newTexture(URL: bundleURL, options: nil)
+                }
+            }
+        }
+        
+        // Fallback to white texture if no texture found or loading failed
+        if texture == nil {
+             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+             descriptor.usage = .shaderRead
+             if let whiteTex = device.makeTexture(descriptor: descriptor) {
+                 var white: UInt32 = 0xFFFFFFFF
+                 whiteTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
+                 texture = whiteTex
+             } else {
+                 fatalError("Failed to create dummy white texture")
+             }
+        }
+        
+        self.baseColorTexture = texture!
         
         // Fix: Convert 16-bit indices to 32-bit to match Shader's `int* indices`
         let originalIndexBuffer = mtkSubmesh.indexBuffer.buffer
