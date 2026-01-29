@@ -1033,6 +1033,94 @@ class Renderer: NSObject {
         }
     }
     func refitLegacyAccelerationStructures(computeEncoder: MTL4ComputeCommandEncoder) {
+        let allMeshes = scene.models.flatMap(\.meshes)
+        guard !allMeshes.isEmpty else { return }
+        guard let instanceDescriptorBuffer else { return }
+        
+        func makePrimitiveDescriptor(mesh: Mesh, vertexBuffer: MTLBuffer) -> MTLPrimitiveAccelerationStructureDescriptor {
+            let descriptors = mesh.submeshes.map { submesh -> MTLAccelerationStructureTriangleGeometryDescriptor in
+                let d = MTLAccelerationStructureTriangleGeometryDescriptor()
+                let vb = mesh.mtkMesh.vertexBuffers[0]
+                d.vertexBuffer = vertexBuffer
+                d.vertexBufferOffset = (vertexBuffer === vb.buffer) ? vb.offset : 0
+                d.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+                let ib = submesh.mtkSubmesh.indexBuffer
+                d.indexBuffer = ib.buffer
+                d.indexBufferOffset = ib.offset
+                d.indexType = submesh.mtkSubmesh.indexType
+                d.triangleCount = submesh.mtkSubmesh.indexCount / 3
+                return d
+            }
+            
+            let primitiveDescriptor = MTLPrimitiveAccelerationStructureDescriptor()
+            primitiveDescriptor.geometryDescriptors = descriptors
+            return primitiveDescriptor
+        }
+        
+        let instanceDescriptor = MTLInstanceAccelerationStructureDescriptor()
+        instanceDescriptor.instanceCount = allMeshes.count
+        instanceDescriptor.instanceDescriptorType = .indirect
+        instanceDescriptor.instanceDescriptorBuffer = instanceDescriptorBuffer
+        
+        var requiredScratchSize = 0
+        for mesh in allMeshes where mesh.hasSkinning {
+            let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: mesh.vertexBuffer)
+            let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
+            requiredScratchSize = max(requiredScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
+        }
+        let instanceSizes = device.accelerationStructureSizes(descriptor: instanceDescriptor)
+        requiredScratchSize = max(requiredScratchSize, max(instanceSizes.refitScratchBufferSize, instanceSizes.buildScratchBufferSize))
+        
+        let scratchSize = max(requiredScratchSize, 1)
+        if scratchBuffer == nil || scratchBuffer!.length < scratchSize {
+            scratchBuffer = device.makeBuffer(length: scratchSize, options: .storageModePrivate)
+            scratchBuffer?.label = "AS Refit Scratch Buffer"
+        }
+        guard let scratchBuffer else { return }
+        
+        guard let commandBuffer = legacyCommandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeAccelerationStructureCommandEncoder()
+        else { return }
+        encoder.label = "Legacy AS Refit"
+        
+        for (index, mesh) in allMeshes.enumerated() where mesh.hasSkinning {
+            let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: mesh.vertexBuffer)
+            let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
+            let canRefit = sizes.refitScratchBufferSize > 0
+            if canRefit {
+                encoder.refit(sourceAccelerationStructure: primitiveAccelerationStructures[index],
+                              descriptor: primitiveDescriptor,
+                              destinationAccelerationStructure: nil,
+                              scratchBuffer: scratchBuffer,
+                              scratchBufferOffset: 0)
+            } else {
+                encoder.build(accelerationStructure: primitiveAccelerationStructures[index],
+                              descriptor: primitiveDescriptor,
+                              scratchBuffer: scratchBuffer,
+                              scratchBufferOffset: 0)
+            }
+        }
+        
+        if let instancedAccelarationStructure {
+            let sizes = device.accelerationStructureSizes(descriptor: instanceDescriptor)
+            let canRefit = sizes.refitScratchBufferSize > 0
+            if canRefit {
+                encoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+                              descriptor: instanceDescriptor,
+                              destinationAccelerationStructure: nil,
+                              scratchBuffer: scratchBuffer,
+                              scratchBufferOffset: 0)
+            } else {
+                encoder.build(accelerationStructure: instancedAccelarationStructure,
+                              descriptor: instanceDescriptor,
+                              scratchBuffer: scratchBuffer,
+                              scratchBufferOffset: 0)
+            }
+        }
+        
+        encoder.endEncoding()
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
     }
     func refitMTL4AccelerationStructures(computeEncoder: MTL4ComputeCommandEncoder) {
         // --- AS Refit Pass ---
@@ -1297,10 +1385,7 @@ extension Renderer: MTKViewDelegate {
         let height = renderHeight
         
         // Update Skinning and BLAS
-        if canUseMTL4AccelerationStructures(device: device){
-            updateSkinningAndBLAS(commandBuffer: commandBuffer)
-        }else{
-        }
+        updateSkinningAndBLAS(commandBuffer: commandBuffer)
         
         // process rays in 16x16 tiles for better GPU utilization
         let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
