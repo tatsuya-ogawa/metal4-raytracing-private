@@ -341,6 +341,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float2 texCoord = float2(0.0f);
             if (hasBaseColorMap || hasNormalMap) {
                 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
+                // Flip Y coordinate for USDZ textures (OpenGL style UV -> Metal style)
+                texCoord.y = 1.0f - texCoord.y;
             }
             
             // Texture Sampler
