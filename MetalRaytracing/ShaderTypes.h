@@ -117,7 +117,10 @@ struct Material {
   float specularExponent;
   float refractionIndex;
   float dissolve;
-  bool hasTexture;
+  unsigned int textureFlags;
 };
+
+#define MATERIAL_TEXTURE_BASECOLOR (1u << 0)
+#define MATERIAL_TEXTURE_NORMAL    (1u << 1)
 
 #endif /* ShaderTypes_h */

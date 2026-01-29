@@ -149,12 +149,49 @@ inline float3 alignHemisphereWithNormal(float3 sample, float3 normal) {
 
 struct Resource
 {
-    device float3 *normals [[id(0)]];
-    device int *indices [[id(1)]];
-    device Material *material [[id(2)]];
-    device float2 *uvs [[id(3)]];
-    texture2d<float> baseColorMap [[id(4)]];
+    device float3 *positions [[id(0)]];
+    device float3 *normals [[id(1)]];
+    device int *indices [[id(2)]];
+    device Material *material [[id(3)]];
+    device float2 *uvs [[id(4)]];
+    texture2d<float> baseColorMap [[id(5)]];
+    texture2d<float> normalMap [[id(6)]];
 };
+
+inline bool computeTangentBasis(device float3 *positions,
+                                device float2 *uvs,
+                                intersector<triangle_data, instancing>::result_type intersection,
+                                device int *vertexIndices,
+                                thread float3 &tangent,
+                                thread float3 &bitangent)
+{
+    unsigned int triangleIndex = intersection.primitive_id;
+    unsigned int index1 = vertexIndices[triangleIndex * 3 + 1];
+    unsigned int index2 = vertexIndices[triangleIndex * 3 + 2];
+    unsigned int index3 = vertexIndices[triangleIndex * 3 + 0];
+    
+    float3 p0 = positions[index1];
+    float3 p1 = positions[index2];
+    float3 p2 = positions[index3];
+    
+    float2 uv0 = uvs[index1];
+    float2 uv1 = uvs[index2];
+    float2 uv2 = uvs[index3];
+    
+    float3 e1 = p1 - p0;
+    float3 e2 = p2 - p0;
+    float2 dUV1 = uv1 - uv0;
+    float2 dUV2 = uv2 - uv0;
+    
+    float denom = dUV1.x * dUV2.y - dUV1.y * dUV2.x;
+    if (fabs(denom) < 1e-8f) {
+        return false;
+    }
+    float r = 1.0f / denom;
+    tangent = (e1 * dUV2.y - e2 * dUV1.y) * r;
+    bitangent = (e2 * dUV1.x - e1 * dUV2.x) * r;
+    return (length(tangent) > 1e-8f) && (length(bitangent) > 1e-8f);
+}
 
 [[max_total_threads_per_threadgroup(256)]]
 kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
@@ -293,12 +330,34 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             }
             
             float3 surfaceColor = resource.material->baseColor;
-            if (resource.material->hasTexture) {
-                // Sample Texture
-                float2 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
+            uint textureFlags = resource.material->textureFlags;
+            bool hasBaseColorMap = (textureFlags & MATERIAL_TEXTURE_BASECOLOR) != 0;
+            bool hasNormalMap = (textureFlags & MATERIAL_TEXTURE_NORMAL) != 0;
+            
+            float2 texCoord = float2(0.0f);
+            if (hasBaseColorMap || hasNormalMap) {
+                texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
+            }
+            
+            if (hasBaseColorMap) {
                 constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
                 float4 textureColor = resource.baseColorMap.sample(sampler, texCoord);
                 surfaceColor *= textureColor.rgb;
+            }
+            
+            float3 shadingNormal = worldSpaceSurfaceNormal;
+            if (hasNormalMap) {
+                float3 tangent;
+                float3 bitangent;
+                if (computeTangentBasis(resource.positions, resource.uvs, intersection, resource.indices, tangent, bitangent)) {
+                    float3 worldT = (objectToWorldSpaceTransform * float4(tangent, 0)).xyz;
+                    worldT = normalize(worldT - worldSpaceSurfaceNormal * dot(worldT, worldSpaceSurfaceNormal));
+                    float3 worldBOrtho = normalize(cross(worldSpaceSurfaceNormal, worldT));
+                    
+                    constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
+                    float3 nMap = resource.normalMap.sample(sampler, texCoord).xyz * 2.0f - 1.0f;
+                    shadingNormal = normalize(nMap.x * worldT + nMap.y * worldBOrtho + nMap.z * worldSpaceSurfaceNormal);
+                }
             }
             
             // Choose a random light source to sample.
@@ -361,7 +420,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             
             // Scale the light color by the cosine of the angle between the light direction and
             // surface normal.
-            lightColor *= saturate(dot(worldSpaceSurfaceNormal, worldSpaceLightDirection));
+            lightColor *= saturate(dot(shadingNormal, worldSpaceLightDirection));
 
             // Scale the light color by the number of lights to compensate for the fact that
             // the sample only samples one light source at random.
@@ -423,7 +482,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                        halton(offset + frameOffset, 2 + bounce * 5 + 4));
 
             float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
-            worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, worldSpaceSurfaceNormal);
+            worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
 
             ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
             ray.direction = worldSpaceSampleDirection;
@@ -451,4 +510,3 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
     motionTex.write(float4(motionVector, 0.0f, 0.0f), tid);
     }
 }
-

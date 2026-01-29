@@ -7,20 +7,25 @@
 
 import MetalKit
 
+let materialTextureBaseColor: UInt32 = 1 << 0
+let materialTextureNormal: UInt32 = 1 << 1
+
 class Submesh {
     let mtkSubmesh: MTKSubmesh
     var material: Material
     
+    let positionBuffer: MTLBuffer
     let normalBuffer: MTLBuffer
     let indexBuffer: MTLBuffer
     let materialBuffer: MTLBuffer
     let uvBuffer: MTLBuffer?
     let baseColorTexture: MTLTexture
+    let normalMapTexture: MTLTexture
     
     let mask: Int32
     
     var resources: [MTLResource] {
-        var res: [MTLResource] = [normalBuffer, indexBuffer, materialBuffer]
+        var res: [MTLResource] = [positionBuffer, normalBuffer, indexBuffer, materialBuffer]
         if let uvBuffer = uvBuffer {
             res.append(uvBuffer)
         } else {
@@ -28,14 +33,17 @@ class Submesh {
             res.append(normalBuffer)
         }
         res.append(baseColorTexture)
+        res.append(normalMapTexture)
         return res
     }
     
-    init(modelName: String, mdlSubmesh: MDLSubmesh, mtkSubmesh: MTKSubmesh, normalBuffer: MTLBuffer, uvBuffer: MTLBuffer?, mask: Int32, on device: MTLDevice) {
+    init(modelName: String, mdlSubmesh: MDLSubmesh, mtkSubmesh: MTKSubmesh, positionBuffer: MTLBuffer, normalBuffer: MTLBuffer, uvBuffer: MTLBuffer?, mask: Int32, on device: MTLDevice) {
         self.mtkSubmesh = mtkSubmesh
         self.material = Material(material: mdlSubmesh.material)
+        self.positionBuffer = positionBuffer
         self.normalBuffer = normalBuffer
         self.uvBuffer = uvBuffer
+        self.positionBuffer.label = "\(modelName) Positions"
         self.normalBuffer.label = "\(modelName) Normals"
         if let uvBuffer = uvBuffer {
             uvBuffer.label = "\(modelName) UVs"
@@ -44,41 +52,58 @@ class Submesh {
         // Load Texture
         let textureLoader = MTKTextureLoader(device: device)
         var texture: MTLTexture? = nil
-        if let material = mdlSubmesh.material,
-           let baseColorProperty = material.property(with: .baseColor) {
-            let options: [MTKTextureLoader.Option : Any] = [
+        var normalTexture: MTLTexture? = nil
+        if let material = mdlSubmesh.material {
+            let colorOptions: [MTKTextureLoader.Option : Any] = [
                 .generateMipmaps: true,
                 .textureUsage: MTLTextureUsage.shaderRead.rawValue,
                 .textureStorageMode: MTLStorageMode.private.rawValue
             ]
+            let normalOptions: [MTKTextureLoader.Option : Any] = [
+                .generateMipmaps: true,
+                .textureUsage: MTLTextureUsage.shaderRead.rawValue,
+                .textureStorageMode: MTLStorageMode.private.rawValue,
+                .SRGB: false
+            ]
 
-            if baseColorProperty.type == .string || baseColorProperty.type == .URL,
-               let source = baseColorProperty.urlValue ?? (baseColorProperty.stringValue != nil ? URL(string: baseColorProperty.stringValue!) : nil) {
-                do {
-                    texture = try textureLoader.newTexture(URL: source, options: options)
-                    self.material.hasTexture = true
-                    self.material.baseColor = SIMD3<Float>(repeating: 1.0)
-                } catch {
-                    print("Failed to load texture for \(modelName): \(error)")
-                    // Fallback attempt: check bundle resources if the URL seems relative
-                    let filename = source.lastPathComponent
-                    if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
-                        if let loadedTex = try? textureLoader.newTexture(URL: bundleURL, options: options) {
-                            texture = loadedTex
-                            self.material.hasTexture = true
-                            self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+            func loadTexture(from property: MDLMaterialProperty, options: [MTKTextureLoader.Option : Any]) -> MTLTexture? {
+                if property.type == .string || property.type == .URL,
+                   let source = property.urlValue ?? (property.stringValue != nil ? URL(string: property.stringValue!) : nil) {
+                    do {
+                        return try textureLoader.newTexture(URL: source, options: options)
+                    } catch {
+                        print("Failed to load texture for \(modelName): \(error)")
+                        // Fallback attempt: check bundle resources if the URL seems relative
+                        let filename = source.lastPathComponent
+                        if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
+                            return try? textureLoader.newTexture(URL: bundleURL, options: options)
                         }
                     }
+                } else if property.type == .texture,
+                          let sampler = property.textureSamplerValue,
+                          let mdlTexture = sampler.texture {
+                    return try? textureLoader.newTexture(texture: mdlTexture, options: options)
                 }
-            } else if baseColorProperty.type == .texture,
-                      let sampler = baseColorProperty.textureSamplerValue,
-                      let mdlTexture = sampler.texture {
-                do {
-                    texture = try textureLoader.newTexture(texture: mdlTexture, options: options)
-                    self.material.hasTexture = true
+                return nil
+            }
+            
+            if let baseColorProperty = material.property(with: .baseColor) {
+                if let loaded = loadTexture(from: baseColorProperty, options: colorOptions) {
+                    texture = loaded
+                    self.material.textureFlags |= materialTextureBaseColor
                     self.material.baseColor = SIMD3<Float>(repeating: 1.0)
-                } catch {
-                    print("Failed to load MDL texture for \(modelName): \(error)")
+                }
+            }
+            
+            if let normalProperty = material.property(with: .tangentSpaceNormal), normalProperty.type != .none {
+                if let loaded = loadTexture(from: normalProperty, options: normalOptions) {
+                    normalTexture = loaded
+                    self.material.textureFlags |= materialTextureNormal
+                }
+            } else if let normalProperty = material.property(with: .objectSpaceNormal), normalProperty.type != .none {
+                if let loaded = loadTexture(from: normalProperty, options: normalOptions) {
+                    normalTexture = loaded
+                    self.material.textureFlags |= materialTextureNormal
                 }
             }
         }
@@ -97,6 +122,21 @@ class Submesh {
         }
         
         self.baseColorTexture = texture!
+
+        // Fallback to neutral normal map if missing
+        if normalTexture == nil {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+            descriptor.usage = .shaderRead
+            if let neutralTex = device.makeTexture(descriptor: descriptor) {
+                var neutral: UInt32 = 0xFFFF8080 // (0.5, 0.5, 1.0, 1.0) in RGBA8
+                neutralTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &neutral, bytesPerRow: 4)
+                normalTexture = neutralTex
+            } else {
+                fatalError("Failed to create dummy normal texture")
+            }
+        }
+        
+        self.normalMapTexture = normalTexture!
         
         // Fix: Convert 16-bit indices to 32-bit to match Shader's `int* indices`
         let originalIndexBuffer = mtkSubmesh.indexBuffer.buffer
@@ -131,7 +171,7 @@ class Submesh {
 private extension Material {
     init(material: MDLMaterial?) {
         self.init()
-        self.hasTexture = false
+        self.textureFlags = 0
         if let baseColor = material?.property(with: .baseColor), baseColor.type == .float3 {
             self.baseColor = baseColor.float3Value
         }else if let baseColor = material?.property(with: .baseColor), baseColor.type == .texture {

@@ -394,9 +394,10 @@ class Renderer: NSObject {
                         let offset = resourceStride * index
                         guard let encoder = device.makeArgumentEncoder(for: submesh.resources) else { continue }
                         encoder.setArgumentBuffer(resourcesBuffer, offset: offset)
-                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 0)
-                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 1)
-                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 2)
+                        encoder.setBuffer(skinnedVertexBuffers[skinnedIndex], offset: 0, index: 0)
+                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 1)
+                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 2)
+                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 3)
 #if os(macOS)
                         resourcesBuffer.didModifyRange(offset..<(offset + resourceStride))
 #endif
@@ -772,6 +773,7 @@ class Renderer: NSObject {
                     allocations.append(submesh.indexBuffer)
                     allocations.append(submesh.materialBuffer)
                     allocations.append(submesh.baseColorTexture)
+                    allocations.append(submesh.normalMapTexture)
                 }
             }
         }

@@ -46,11 +46,12 @@ struct Mesh {
         self.name = mdlMesh.name
         
         var submeshes: [Submesh] = []
+        let positionBuffer = mtkMesh.vertexBuffers[0].buffer
         let normalBuffer = mtkMesh.vertexBuffers[1].buffer
         let uvBuffer = mtkMesh.vertexBuffers.count > 4 ? mtkMesh.vertexBuffers[4].buffer : nil
         
         for mesh in zip(mdlMesh.submeshes!, mtkMesh.submeshes) {
-            submeshes.append(Submesh(modelName: modelName, mdlSubmesh: mesh.0 as! MDLSubmesh, mtkSubmesh: mesh.1, normalBuffer: normalBuffer, uvBuffer: uvBuffer, mask: GEOMETRY_MASK_TRIANGLE, on: device))
+            submeshes.append(Submesh(modelName: modelName, mdlSubmesh: mesh.0 as! MDLSubmesh, mtkSubmesh: mesh.1, positionBuffer: positionBuffer, normalBuffer: normalBuffer, uvBuffer: uvBuffer, mask: GEOMETRY_MASK_TRIANGLE, on: device))
         }
 
         self.submeshes = submeshes
