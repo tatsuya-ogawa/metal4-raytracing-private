@@ -147,6 +147,24 @@ inline float3 alignHemisphereWithNormal(float3 sample, float3 normal) {
     return sample.x * right + sample.y * up + sample.z * forward;
 }
 
+inline float distributionGGX(float NdotH, float alpha) {
+    float a2 = alpha * alpha;
+    float denom = (NdotH * NdotH) * (a2 - 1.0f) + 1.0f;
+    return a2 / max(M_PI_F * denom * denom, 1e-7f);
+}
+
+inline float geometrySchlickGGX(float NdotV, float k) {
+    return NdotV / max(NdotV * (1.0f - k) + k, 1e-7f);
+}
+
+inline float geometrySmith(float NdotV, float NdotL, float k) {
+    return geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);
+}
+
+inline float3 fresnelSchlick(float cosTheta, float3 F0) {
+    return F0 + (1.0f - F0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);
+}
+
 struct Resource
 {
     device float3 *positions [[id(0)]];
@@ -333,13 +351,17 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 worldSpaceSurfaceNormal = -ray.direction;
             }
             
-            float3 surfaceColor = resource.material->baseColor;
+            float3 albedo = resource.material->baseColor;
             uint textureFlags = resource.material->textureFlags;
             bool hasBaseColorMap = (textureFlags & MATERIAL_TEXTURE_BASECOLOR) != 0;
             bool hasNormalMap = (textureFlags & MATERIAL_TEXTURE_NORMAL) != 0;
+            bool hasRoughnessMap = (textureFlags & MATERIAL_TEXTURE_ROUGHNESS) != 0;
+            bool hasMetallicMap = (textureFlags & MATERIAL_TEXTURE_METALLIC) != 0;
+            bool hasAOMap = (textureFlags & MATERIAL_TEXTURE_AO) != 0;
+            bool hasEmissionMap = (textureFlags & MATERIAL_TEXTURE_EMISSION) != 0;
             
             float2 texCoord = float2(0.0f);
-            if (hasBaseColorMap || hasNormalMap) {
+            if (hasBaseColorMap || hasNormalMap || hasRoughnessMap || hasMetallicMap || hasAOMap || hasEmissionMap) {
                 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
                 // Flip Y coordinate for USDZ textures (OpenGL style UV -> Metal style)
                 texCoord.y = 1.0f - texCoord.y;
@@ -352,27 +374,27 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float4 baseColorSample = float4(1.0f);
             if (hasBaseColorMap) {
                  baseColorSample = resource.baseColorMap.sample(sampler, texCoord);
-                 surfaceColor *= baseColorSample.rgb;
+                 albedo *= baseColorSample.rgb;
             }
             
             // New PBR Textures
             float roughness = 1.0f;
-            if ((textureFlags & MATERIAL_TEXTURE_ROUGHNESS) != 0) {
+            if (hasRoughnessMap) {
                 roughness = resource.roughnessMap.sample(sampler, texCoord).x;
             }
             
             float metallic = 0.0f;
-            if ((textureFlags & MATERIAL_TEXTURE_METALLIC) != 0) {
+            if (hasMetallicMap) {
                 metallic = resource.metallicMap.sample(sampler, texCoord).x;
             }
             
             float ao = 1.0f;
-            if ((textureFlags & MATERIAL_TEXTURE_AO) != 0) {
+            if (hasAOMap) {
                 ao = resource.aoMap.sample(sampler, texCoord).x;
             }
             
-            float3 emission = float3(0.0f);
-            if ((textureFlags & MATERIAL_TEXTURE_EMISSION) != 0) {
+            float3 emission = resource.material->emission;
+            if (hasEmissionMap) {
                 emission = resource.emissionMap.sample(sampler, texCoord).xyz;
             }
             
@@ -413,6 +435,15 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                     shadingNormal = normalize(nMap.x * worldT + nMap.y * worldBOrtho + nMap.z * worldSpaceSurfaceNormal);
                 }
             }
+
+            float perceptualRoughness = clamp(roughness, 0.04f, 1.0f);
+            float alpha = perceptualRoughness * perceptualRoughness;
+            float3 diffuseColor = albedo * ao;
+            float3 F0 = mix(float3(0.04f), albedo, metallic);
+            float3 V = normalize(-ray.direction);
+
+            // Emission (throughput-scaled)
+            accumulatedColor += color * emission;
             
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
@@ -472,24 +503,30 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 lightColor = light.color;
             }
             
-            // Scale the light color by the cosine of the angle between the light direction and
-            // surface normal.
-            lightColor *= saturate(dot(shadingNormal, worldSpaceLightDirection));
-
             // Scale the light color by the number of lights to compensate for the fact that
             // the sample only samples one light source at random.
             lightColor *= uniforms.lightCount;
-
-            // Scale the ray color by the color of the surface. This simulates light being absorbed into
-            // the surface.
-            color *= surfaceColor;
-            
-            // Early exit if color contribution becomes negligible
-            if (length(color) < 0.001) {
-                break;
-            }
             
             if (length(lightColor) > 0.0001) {
+                float3 L = normalize(worldSpaceLightDirection);
+                float3 H = normalize(V + L);
+                float NdotL = saturate(dot(shadingNormal, L));
+                float NdotV = saturate(dot(shadingNormal, V));
+                float NdotH = saturate(dot(shadingNormal, H));
+                float VdotH = saturate(dot(V, H));
+                
+                float3 F = fresnelSchlick(VdotH, F0);
+                float D = distributionGGX(NdotH, alpha);
+                float k = (perceptualRoughness + 1.0f);
+                k = (k * k) / 8.0f;
+                float G = geometrySmith(NdotV, NdotL, k);
+                
+                float3 specular = (D * G) * F / max(4.0f * NdotV * NdotL, 1e-4f);
+                float3 kS = F;
+                float3 kD = (1.0f - kS) * (1.0f - metallic);
+                float3 diffuse = kD * diffuseColor / M_PI_F;
+                
+                float3 direct = (diffuse + specular) * lightColor * NdotL;
             
                 // Compute the shadow ray. The shadow ray checks if the sample position on the
                 // light source is visible from the current intersection point.
@@ -520,8 +557,16 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 // If there was no intersection, then the light source is visible from the original
                 // intersection  point. Add the light's contribution to the image.
                 if (intersection.type == intersection_type::none) {
-                    accumulatedColor += lightColor * color;
+                    accumulatedColor += color * direct;
                 }
+            }
+
+            // Update throughput for next bounce (diffuse only)
+            color *= diffuseColor * (1.0f - metallic);
+            
+            // Early exit if contribution becomes negligible
+            if (length(color) < 0.001) {
+                break;
             }
 
             // Next choose a random direction to continue the path of the ray. This will
