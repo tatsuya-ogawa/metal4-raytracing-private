@@ -782,6 +782,10 @@ class Renderer: NSObject {
                     allocations.append(submesh.materialBuffer)
                     allocations.append(submesh.baseColorTexture)
                     allocations.append(submesh.normalMapTexture)
+                    allocations.append(submesh.roughnessTexture)
+                    allocations.append(submesh.metallicTexture)
+                    allocations.append(submesh.aoTexture)
+                    allocations.append(submesh.emissionTexture)
                 }
             }
         }

@@ -41,7 +41,6 @@ class Submesh {
             res.append(normalBuffer)
         }
         res.append(baseColorTexture)
-        res.append(baseColorTexture)
         res.append(normalMapTexture)
         res.append(roughnessTexture)
         res.append(metallicTexture)
@@ -183,65 +182,28 @@ class Submesh {
         self.normalMapTexture = normalTexture!
         
         // Fallback for others (Roughness = 1.0 (White), Metallic = 0.0 (Black), AO = 1.0 (White), Emission = 0.0 (Black))
-        
-        // White Dummy (Roughness, AO)
         if roughnessTexture == nil || aoTexture == nil {
-             // Reuse baseColor dummy if it was created as white, or create new white
-             // Base texture fallback is white, so let's verify or recreate to be safe/clean
-              let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-              descriptor.usage = .shaderRead
-              if let whiteTex = device.makeTexture(descriptor: descriptor) {
-                  var white: UInt32 = 0xFFFFFFFF
-                  whiteTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
-                  if roughnessTexture == nil { roughnessTexture = whiteTex }
-                  if aoTexture == nil { aoTexture = whiteTex }
-              }
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+            descriptor.usage = .shaderRead
+            if let whiteTex = device.makeTexture(descriptor: descriptor) {
+                var white: UInt32 = 0xFFFFFFFF
+                whiteTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
+                if roughnessTexture == nil { roughnessTexture = whiteTex }
+                if aoTexture == nil { aoTexture = whiteTex }
+            }
         }
         self.roughnessTexture = roughnessTexture!
         self.aoTexture = aoTexture!
         
-        // Black Dummy (Metallic, Emission)
         if metallicTexture == nil || emissionTexture == nil {
-              let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-              descriptor.usage = .shaderRead
-              if let blackTex = device.makeTexture(descriptor: descriptor) {
-                  var black: UInt32 = 0x000000FF // Alpha 1.0, RGB 0.0
-                  blackTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &black, bytesPerRow: 4)
-                  if metallicTexture == nil { metallicTexture = blackTex }
-                  if emissionTexture == nil { emissionTexture = blackTex }
-              }
-        }
-        self.metallicTexture = metallicTexture!
-        self.emissionTexture = emissionTexture!
-        
-        // Fallback for others (Roughness = 1.0 (White), Metallic = 0.0 (Black), AO = 1.0 (White), Emission = 0.0 (Black))
-        
-        // White Dummy (Roughness, AO)
-        if roughnessTexture == nil || aoTexture == nil {
-             // Reuse baseColor dummy if it was created as white, or create new white
-             // Base texture fallback is white, so let's verify or recreate to be safe/clean
-              let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-              descriptor.usage = .shaderRead
-              if let whiteTex = device.makeTexture(descriptor: descriptor) {
-                  var white: UInt32 = 0xFFFFFFFF
-                  whiteTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
-                  if roughnessTexture == nil { roughnessTexture = whiteTex }
-                  if aoTexture == nil { aoTexture = whiteTex }
-              }
-        }
-        self.roughnessTexture = roughnessTexture!
-        self.aoTexture = aoTexture!
-        
-        // Black Dummy (Metallic, Emission)
-        if metallicTexture == nil || emissionTexture == nil {
-              let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-              descriptor.usage = .shaderRead
-              if let blackTex = device.makeTexture(descriptor: descriptor) {
-                  var black: UInt32 = 0x000000FF // Alpha 1.0, RGB 0.0
-                  blackTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &black, bytesPerRow: 4)
-                  if metallicTexture == nil { metallicTexture = blackTex }
-                  if emissionTexture == nil { emissionTexture = blackTex }
-              }
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+            descriptor.usage = .shaderRead
+            if let blackTex = device.makeTexture(descriptor: descriptor) {
+                var black: UInt32 = 0x000000FF // Alpha 1.0, RGB 0.0
+                blackTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &black, bytesPerRow: 4)
+                if metallicTexture == nil { metallicTexture = blackTex }
+                if emissionTexture == nil { emissionTexture = blackTex }
+            }
         }
         self.metallicTexture = metallicTexture!
         self.emissionTexture = emissionTexture!
