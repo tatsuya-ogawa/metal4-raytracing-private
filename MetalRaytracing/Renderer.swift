@@ -32,13 +32,13 @@ class Renderer: NSObject {
     // Persistent per-skinned-mesh uniform buffers (vertexCount)
     var skinningUniformBuffers: [MTLBuffer] = []
     
-    // Per-mesh skinned buffers. 
+    // Per-mesh skinned buffers.
     // Key: Mesh identifier (or just simple parallel arrays if efficient)
     var skinnedVertexBuffers: [MTLBuffer] = []
     var skinnedNormalBuffers: [MTLBuffer] = []
     // To map which mesh uses which buffer
     var skinnedMeshIndices: [Int] = []
-
+    
     // Throttle skinning/BLAS updates to a fixed interval.
     private let skinningDeltaTime: Double = 1.0 / 60.0
     private var lastSkinningUpdateTime: Double = 0
@@ -57,12 +57,12 @@ class Renderer: NSObject {
     
     var scene: Scene
     
-
-
+    
+    
     
     var raytracingPipelineState: MTLComputePipelineState!
     var renderPipelineState: MTLRenderPipelineState!
-        
+    
     var accumulationTargets: [MTLTexture] = []
     var randomTexture: MTLTexture!
     var renderScale: Float = 0.67 { // 0.67 gives better quality/performance balance than 0.5
@@ -145,7 +145,7 @@ class Renderer: NSObject {
     var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
     
     let maxFramesInFlight = 3
-
+    
     var uniformBufferIndex = 0
     var uniformBufferOffset: Int {
         uniformBufferIndex * MemoryLayout<Uniforms>.stride
@@ -211,10 +211,10 @@ class Renderer: NSObject {
         self.cameraFovDegrees = scene.cameraFovDegrees
         
         super.init()
-
+        
         createBuffers()
         createPipelineStates(metalView: metalView)
-
+        
         if canUseMTL4AccelerationStructures(device: device){
             self.framePresenter = MTL4UpScaleRenderer(device: device, library: library, endFrameEvent: endFrameEvent, commandQueue: self.commandQueue, metal4Compiler: self.metal4Compiler!)!
         }else{
@@ -222,9 +222,9 @@ class Renderer: NSObject {
         }
         
         // Set player model index if needed, e.g. find "Dragon" or just 0
-//        if !scene.models.isEmpty {
-//            playerModelIndex = 0 // Control the first model
-//        }
+        //        if !scene.models.isEmpty {
+        //            playerModelIndex = 0 // Control the first model
+        //        }
         
         if canUseMTL4AccelerationStructures(device: device){
             createMTL4AccelerationStructures()
@@ -279,8 +279,8 @@ class Renderer: NSObject {
         }
         
         print(raytracingPipelineState.threadExecutionWidth,
-        raytracingPipelineState.maxTotalThreadsPerThreadgroup,
-        raytracingPipelineState.staticThreadgroupMemoryLength)
+              raytracingPipelineState.maxTotalThreadsPerThreadgroup,
+              raytracingPipelineState.staticThreadgroupMemoryLength)
         
         // Skinning Pipeline
         do {
@@ -292,7 +292,7 @@ class Renderer: NSObject {
             fatalError("Could not create skinning pipeline: \(error)")
         }
     }
-
+    
     func createBuffers() {
         uniformBuffer = device.makeBuffer(length: MemoryLayout<Uniforms>.stride * maxFramesInFlight, options: .storageModeShared)!
         uniformBuffer.label = "Uniform Buffer"
@@ -328,7 +328,7 @@ class Renderer: NSObject {
                     }
                 }
             }
-
+            
         }
         
         // Create skinned buffers (and persistent per-mesh uniform buffers)
@@ -360,7 +360,7 @@ class Renderer: NSObject {
 #if os(macOS)
                     jointBuffer.didModifyRange(0..<jointLength)
 #endif
-
+                    
                     // Create destination buffers
                     let vertexCount = mesh.mtkMesh.vertexCount
                     let posSize = vertexCount * MemoryLayout<SIMD3<Float>>.stride
@@ -422,21 +422,21 @@ class Renderer: NSObject {
 #if os(macOS)
         resourcesBuffer.didModifyRange(0..<resourcesBuffer.length)
 #endif
-    
+        
         
         // Create scratch buffer for AS rebuilds
         // Size estimation: 32MB should be enough for dynamic updates, but for safety lets go slightly larger or use a heuristic
         scratchBuffer = device.makeBuffer(length: 1024 * 1024 * 64, options: .storageModePrivate)
         scratchBuffer?.label = "AS Scractch Buffer"
     }
-
+    
     func createAccelerationStructures() {
         let primitiveAccelerationStructureDescriptors = scene.models.flatMap(\.meshes).map { mesh -> MTLPrimitiveAccelerationStructureDescriptor in
             let descriptor = MTLPrimitiveAccelerationStructureDescriptor()
             descriptor.geometryDescriptors = mesh.geometryDescriptors
             return descriptor
         }
-               
+        
         self.primitiveAccelerationStructures = legacyCommandQueue.buildCompactedAccelerationStructures(for: primitiveAccelerationStructureDescriptors)
         
         var instanceDescriptors = scene.models.flatMap(\.meshes).enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
@@ -528,8 +528,8 @@ class Renderer: NSObject {
         }
         
         let skinnedAS = skinnedDescriptors.isEmpty ? [] : commandQueue.buildAccelerationStructures(for: skinnedDescriptors, residencySet: commandQueueResidencySet)
-
-
+        
+        
         
         // Merge back in original order
         self.primitiveAccelerationStructures = []
@@ -544,7 +544,7 @@ class Renderer: NSObject {
                 staticCursor += 1
             }
         }
-
+        
         var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
             var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
             descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
@@ -555,7 +555,7 @@ class Renderer: NSObject {
             descriptor.accelerationStructureID = primitiveAccelerationStructures[index].gpuResourceID
             return descriptor
         }
-
+        
         self.instanceDescriptorBuffer = device.makeBuffer(bytes: &instanceDescriptors,
                                                           length: MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride * instanceDescriptors.count,
                                                           options: CommonStorageMode.options)
@@ -586,7 +586,7 @@ class Renderer: NSObject {
             instanceAccelerationStructureDescriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceDescriptorBuffer.gpuAddress,
                                                                                                length: UInt64(instanceDescriptorBuffer.length))
         }
-
+        
         // Build un-compacted TLAS when refit isn't supported so rebuilds have enough size.
         let instanceSizes = device.accelerationStructureSizes(descriptor: instanceAccelerationStructureDescriptor)
         if instanceSizes.refitScratchBufferSize == 0 {
@@ -599,12 +599,12 @@ class Renderer: NSObject {
     func updateUniforms(size: CGSize) {
         if viewMode == .tps {
             if scene.models.indices.contains(playerModelIndex) {
-                 let player = scene.models[playerModelIndex]
-                 // Target is player position + some height (e.g. 1.0 for center of body)
-                 cameraTarget = player.position + SIMD3<Float>(0, 1.0, 0)
+                let player = scene.models[playerModelIndex]
+                // Target is player position + some height (e.g. 1.0 for center of body)
+                cameraTarget = player.position + SIMD3<Float>(0, 1.0, 0)
             }
         } else {
-            // In World mode, we might want to default to (0,0,0) or keep existing. 
+            // In World mode, we might want to default to (0,0,0) or keep existing.
             // The original logic just used 'scene.cameraTarget' which was initialized to (0,0,0).
             // But if we switched FROM tps, we might want to reset or stay.
             // Let's reset to scene.cameraTarget (0,0,0) if we want "original".
@@ -615,7 +615,7 @@ class Renderer: NSObject {
             // Since the user said "world(original one)", I'll assume they mean looking at origin.
             cameraTarget = SIMD3<Float>(0, 0, 0)
         }
-
+        
         scene.updateUniforms(size: size,
                              target: cameraTarget,
                              azimuth: cameraAzimuth,
@@ -646,38 +646,38 @@ class Renderer: NSObject {
     private func clampedRenderScale() -> Float {
         return renderScale
     }
-
+    
     private func scaledSize(for outputSize: CGSize, scale: Float) -> CGSize {
         let width = max(1, Int(round(outputSize.width * CGFloat(scale))))
         let height = max(1, Int(round(outputSize.height * CGFloat(scale))))
         return CGSize(width: width, height: height)
     }
-
+    
     func createTextures(outputSize: CGSize) {
         let outputWidth = Int(outputSize.width)
         let outputHeight = Int(outputSize.height)
         guard outputWidth > 0, outputHeight > 0 else {
             return
         }
-
+        
         let desiredScale = clampedRenderScale()
         let inputSize = scaledSize(for: outputSize, scale: desiredScale)
         let colorFormat: MTLPixelFormat = .rgba32Float
-
+        
         let inputWidth = Int(inputSize.width)
         let inputHeight = Int(inputSize.height)
         guard inputWidth > 0, inputHeight > 0 else {
             return
         }
-
+        
         let inputUsage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-
+        
         let descriptor = MTLTextureDescriptor()
         descriptor.pixelFormat = colorFormat
         descriptor.textureType = .type2D
         descriptor.width = inputWidth
         descriptor.height = inputHeight
-
+        
         // Stored in private memory because only the GPU will read or write this texture.
         descriptor.storageMode = .private
         descriptor.usage = inputUsage
@@ -685,14 +685,14 @@ class Renderer: NSObject {
         accumulationTargets = [device.makeTexture(descriptor: descriptor)!, device.makeTexture(descriptor: descriptor)!]
         accumulationTargets[0].label = "Accumulation Texture 1"
         accumulationTargets[1].label = "Accumulation Texture 2"
-
+        
         // Create a texture containing a random integer value for each pixel. the sample
         // uses these values to decorrelate pixels while drawing pseudorandom numbers from the
         // Halton sequence.
         descriptor.pixelFormat = .r32Uint
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
-
+        
         randomTexture = device.makeTexture(descriptor: descriptor)
         randomTexture.label = "Random Texture"
         
@@ -716,7 +716,7 @@ class Renderer: NSObject {
                 bytesPerRow: MemoryLayout<UInt32>.stride * randomTexture.width
             )
         }
-
+        
         // Create depth and motion textures (always needed for shader)
         let depthDescriptor = MTLTextureDescriptor()
         depthDescriptor.pixelFormat = .r32Float
@@ -737,12 +737,12 @@ class Renderer: NSObject {
         motionDescriptor.usage = [.shaderRead, .shaderWrite]
         motionTexture = device.makeTexture(descriptor: motionDescriptor)
         motionTexture?.label = "Motion Texture"
-
+        
         lastDrawableSize = outputSize
         framePresenter.createTextures(outputSize: outputSize, colorFormat: colorFormat, renderSize: inputSize, accumulationTargets: accumulationTargets)
         rebuildResidencySet()
     }
-
+    
     private func rebuildResidencySet() {
         let residencySetDesc = MTLResidencySetDescriptor()
         residencySetDesc.initialCapacity = 64  // Increased to accommodate all allocations
@@ -832,19 +832,19 @@ class Renderer: NSObject {
     
     func update(size: CGSize) {
         // isSceneDirty handled in updateSkinningAndBLAS now, or we can trigger it differently
-        // But updateSkinningAndBLAS is likely called in draw(). 
+        // But updateSkinningAndBLAS is likely called in draw().
         // Let's ensure frameIndex is reset if dirty here if needed, or leave it to updateSkinningAndBLAS.
-        // Actually, updateSkinningAndBLAS is called later. 
+        // Actually, updateSkinningAndBLAS is called later.
         // Just remove the explicit updateAccelerationStructures call.
-
+        
         uniformBufferIndex = (uniformBufferIndex + 1) % maxFramesInFlight
         updateUniforms(size: size)
     }
     
-
     
-
-
+    
+    
+    
     enum ViewPreset: Int {
         case free = 0
         case front
@@ -855,7 +855,7 @@ class Renderer: NSObject {
         case bottom
         case isometric
     }
-
+    
     enum ViewMode {
         case world
         case tps
@@ -968,7 +968,7 @@ class Renderer: NSObject {
         dispatchSkinning(computeEncoder: computeEncoder)
         computeEncoder.endEncoding()
     }
-
+    
     func updateSkinningAndBLAS(commandBuffer: MTL4CommandBuffer) {
         // 1. Update Animation Time & Matrices
         let now = CACurrentMediaTime()
@@ -989,7 +989,7 @@ class Renderer: NSObject {
         let steps = Int(elapsed / skinningDeltaTime)
         let deltaTime = skinningDeltaTime * Double(steps)
         if steps > 0 {
-             lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
+            lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
         }
         var didAdvanceAnimation = false
         for model in scene.models {
@@ -1004,13 +1004,13 @@ class Renderer: NSObject {
         }
         
         // Debug: Print animation time for first skinned model
-
+        
         
         // 1.5 Update Instance Descriptor Buffer (TLAS instances) with new transforms
         if let instanceDescriptorBuffer {
             let allMeshes = scene.models.flatMap(\.meshes)
-             if canUseMTL4AccelerationStructures(device: device) {
-                 var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+            if canUseMTL4AccelerationStructures(device: device) {
+                var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
                     var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
                     descriptor.transformationMatrix = packedFloat4x3(from: mesh.transform)
                     descriptor.mask = 0xFF
@@ -1022,7 +1022,7 @@ class Renderer: NSObject {
                 }
                 instanceDescriptorBuffer.contents().copyMemory(from: &instanceDescriptors, byteCount: instanceDescriptors.count * MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
             } else {
-                 var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
+                var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
                     var descriptor = MTLIndirectAccelerationStructureInstanceDescriptor()
                     descriptor.accelerationStructureID = primitiveAccelerationStructures[index].gpuResourceID
                     descriptor.mask = 0xFF
@@ -1032,11 +1032,11 @@ class Renderer: NSObject {
                 }
                 instanceDescriptorBuffer.contents().copyMemory(from: &instanceDescriptors, byteCount: instanceDescriptors.count * MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
             }
-            #if os(macOS)
+#if os(macOS)
             instanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
-            #endif
+#endif
         }
-                
+        
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         // guard !skinnedMeshes.isEmpty else { return } // REMOVED GUARD
@@ -1051,127 +1051,132 @@ class Renderer: NSObject {
         
         // Barrier to ensure skinning dispatch writes are visible to AS refit
         // Using intra-pass barrier: wait for dispatch stage to complete before AS operations
-
-//        computeEncoder.barrier(afterEncoderStages: .dispatch,
-//                               beforeEncoderStages: .accelerationStructure,
-//                               visibilityOptions: .device)
         
-        // --- AS Refit Pass ---
-        func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
-            let rangeLength = length ?? (buffer.length - offset)
-            return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
-        }
+        //        computeEncoder.barrier(afterEncoderStages: .dispatch,
+        //                               beforeEncoderStages: .accelerationStructure,
+        //                               visibilityOptions: .device)
         
-        // Ensure the scratch buffer is large enough for refit.
-        let instanceRefitDescriptor: MTL4InstanceAccelerationStructureDescriptor? = {
-            guard let instanceDescriptorBuffer else { return nil }
-            let descriptor = MTL4InstanceAccelerationStructureDescriptor()
-            descriptor.instanceCount = scene.models.flatMap(\.meshes).count
-            descriptor.instanceDescriptorType = .indirect
-            descriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceDescriptorBuffer.gpuAddress,
-                                                                 length: UInt64(instanceDescriptorBuffer.length))
-            return descriptor
-        }()
-        
-        // Ensure the scratch buffer is large enough for refit.
-        var requiredRefitScratchSize = 0
-        var skinnedCursor = 0
-        for model in scene.models {
-            for mesh in model.meshes where mesh.hasSkinning {
-                let destPos = skinnedVertexBuffers[skinnedCursor]
-                let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
-                let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
-                requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
-                skinnedCursor += 1
+        if canUseMTL4AccelerationStructures(device: device){
+            
+            // --- AS Refit Pass ---
+            func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
+                let rangeLength = length ?? (buffer.length - offset)
+                return MTL4BufferRange(bufferAddress: buffer.gpuAddress + UInt64(offset), length: UInt64(rangeLength))
             }
-        }
-        if let instanceRefitDescriptor {
-            let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
-            requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
-        }
-        
-        if requiredRefitScratchSize > 0, (scratchBuffer == nil || scratchBuffer!.length < requiredRefitScratchSize) {
-            scratchBuffer = device.makeBuffer(length: requiredRefitScratchSize, options: .storageModePrivate)
-            scratchBuffer?.label = "AS Refit Scratch Buffer"
-            if let scratchBuffer, let residencySet = commandQueueResidencySet {
-                residencySet.addAllocations([scratchBuffer])
-                residencySet.commit()
-            } else {
-                rebuildResidencySet()
-            }
-        }
-        
-        // Use the same encoder for AS refit (no need for separate encoder)
-        var flatIndex = 0
-        skinnedCursor = 0
-        
-        for model in scene.models {
-            for mesh in model.meshes {
-                if mesh.hasSkinning {
+            
+            // Ensure the scratch buffer is large enough for refit.
+            let instanceRefitDescriptor: MTL4InstanceAccelerationStructureDescriptor? = {
+                guard let instanceDescriptorBuffer else { return nil }
+                let descriptor = MTL4InstanceAccelerationStructureDescriptor()
+                descriptor.instanceCount = scene.models.flatMap(\.meshes).count
+                descriptor.instanceDescriptorType = .indirect
+                descriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceDescriptorBuffer.gpuAddress,
+                                                                      length: UInt64(instanceDescriptorBuffer.length))
+                return descriptor
+            }()
+            
+            // Ensure the scratch buffer is large enough for refit.
+            var requiredRefitScratchSize = 0
+            var skinnedCursor = 0
+            for model in scene.models {
+                for mesh in model.meshes where mesh.hasSkinning {
                     let destPos = skinnedVertexBuffers[skinnedCursor]
                     let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
                     let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
-                    
-                    let canRefit = sizes.refitScratchBufferSize > 0
-                    let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
-                    let scratchRange: MTL4BufferRange
-                    if requiredScratchSize == 0 {
-                        scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
-                    } else if let scratchBuffer {
-                        scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
-                    } else {
-                        // No scratch buffer available even though one is required; skip refit safely.
-                        flatIndex += 1
-                        skinnedCursor += 1
-                        continue
-                    }
-                    
-                    let asStructure = primitiveAccelerationStructures[flatIndex]
-                    if canRefit {
-                        computeEncoder.refit(sourceAccelerationStructure: asStructure,
-                                        descriptor: primitiveDescriptor,
-                                        destinationAccelerationStructure: nil,
-                                        scratchBuffer: scratchRange,
-                                        options: [])
-                    } else {
-                        // Rebuild when refit isn't supported.
-                        computeEncoder.build(destinationAccelerationStructure: asStructure,
-                                        descriptor: primitiveDescriptor,
-                                        scratchBuffer: scratchRange)
-                    }
-                    
+                    requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
                     skinnedCursor += 1
                 }
-                flatIndex += 1
             }
-        }
-
-        // Refit TLAS as well so its bounds reflect the updated BLAS.
-        if let instanceRefitDescriptor, let instancedAccelarationStructure {
-            let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
-            let canRefit = sizes.refitScratchBufferSize > 0
-            let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
-            let scratchRange: MTL4BufferRange
-            if requiredScratchSize == 0 {
-                scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
-            } else if let scratchBuffer {
-                scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
-            } else {
-                scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+            if let instanceRefitDescriptor {
+                let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
+                requiredRefitScratchSize = max(requiredRefitScratchSize, max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize))
             }
             
-            if canRefit {
-                computeEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
-                                descriptor: instanceRefitDescriptor,
-                                destinationAccelerationStructure: nil,
-                                scratchBuffer: scratchRange,
-                                options: [])
-            } else {
-                // Rebuild when refit isn't supported.
-                computeEncoder.build(destinationAccelerationStructure: instancedAccelarationStructure,
-                                descriptor: instanceRefitDescriptor,
-                                scratchBuffer: scratchRange)
+            if requiredRefitScratchSize > 0, (scratchBuffer == nil || scratchBuffer!.length < requiredRefitScratchSize) {
+                scratchBuffer = device.makeBuffer(length: requiredRefitScratchSize, options: .storageModePrivate)
+                scratchBuffer?.label = "AS Refit Scratch Buffer"
+                if let scratchBuffer, let residencySet = commandQueueResidencySet {
+                    residencySet.addAllocations([scratchBuffer])
+                    residencySet.commit()
+                } else {
+                    rebuildResidencySet()
+                }
             }
+            
+            // Use the same encoder for AS refit (no need for separate encoder)
+            var flatIndex = 0
+            skinnedCursor = 0
+            
+            for model in scene.models {
+                for mesh in model.meshes {
+                    if mesh.hasSkinning {
+                        let destPos = skinnedVertexBuffers[skinnedCursor]
+                        let primitiveDescriptor = makePrimitiveDescriptor(mesh: mesh, vertexBuffer: destPos)
+                        let sizes = device.accelerationStructureSizes(descriptor: primitiveDescriptor)
+                        
+                        let canRefit = sizes.refitScratchBufferSize > 0
+                        let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
+                        let scratchRange: MTL4BufferRange
+                        if requiredScratchSize == 0 {
+                            scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+                        } else if let scratchBuffer {
+                            scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
+                        } else {
+                            // No scratch buffer available even though one is required; skip refit safely.
+                            flatIndex += 1
+                            skinnedCursor += 1
+                            continue
+                        }
+                        
+                        let asStructure = primitiveAccelerationStructures[flatIndex]
+                        if canRefit {
+                            computeEncoder.refit(sourceAccelerationStructure: asStructure,
+                                                 descriptor: primitiveDescriptor,
+                                                 destinationAccelerationStructure: nil,
+                                                 scratchBuffer: scratchRange,
+                                                 options: [])
+                        } else {
+                            // Rebuild when refit isn't supported.
+                            computeEncoder.build(destinationAccelerationStructure: asStructure,
+                                                 descriptor: primitiveDescriptor,
+                                                 scratchBuffer: scratchRange)
+                        }
+                        
+                        skinnedCursor += 1
+                    }
+                    flatIndex += 1
+                }
+            }
+            
+            // Refit TLAS as well so its bounds reflect the updated BLAS.
+            if let instanceRefitDescriptor, let instancedAccelarationStructure {
+                let sizes = device.accelerationStructureSizes(descriptor: instanceRefitDescriptor)
+                let canRefit = sizes.refitScratchBufferSize > 0
+                let requiredScratchSize = canRefit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize
+                let scratchRange: MTL4BufferRange
+                if requiredScratchSize == 0 {
+                    scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+                } else if let scratchBuffer {
+                    scratchRange = bufferRange(scratchBuffer, length: requiredScratchSize)
+                } else {
+                    scratchRange = MTL4BufferRange(bufferAddress: 0, length: 0)
+                }
+                
+                if canRefit {
+                    computeEncoder.refit(sourceAccelerationStructure: instancedAccelarationStructure,
+                                         descriptor: instanceRefitDescriptor,
+                                         destinationAccelerationStructure: nil,
+                                         scratchBuffer: scratchRange,
+                                         options: [])
+                } else {
+                    // Rebuild when refit isn't supported.
+                    computeEncoder.build(destinationAccelerationStructure: instancedAccelarationStructure,
+                                         descriptor: instanceRefitDescriptor,
+                                         scratchBuffer: scratchRange)
+                }
+            }
+        }else{
+            
         }
         computeEncoder.endEncoding()
     }
@@ -1289,6 +1294,7 @@ extension Renderer: MTKViewDelegate {
         // Update Skinning and BLAS
         if canUseMTL4AccelerationStructures(device: device){
             updateSkinningAndBLAS(commandBuffer: commandBuffer)
+        }else{
         }
         
         // process rays in 16x16 tiles for better GPU utilization
@@ -1328,7 +1334,7 @@ extension Renderer: MTKViewDelegate {
         let tmp = accumulationTargets[0]
         accumulationTargets[0] = accumulationTargets[1]
         accumulationTargets[1] = tmp
-
+        
         if let residencySet = commandQueueResidencySet {
             commandBuffer.useResidencySet(residencySet)
         }
@@ -1438,19 +1444,19 @@ class LecacyUpScaleRenderer {
             // Try temporal scaler first if enabled
             if useTemporalScaler {
                 tempScaler = makeTemporalScaler(inputWidth: inputWidth,
-                                               inputHeight: inputHeight,
-                                               outputWidth: outputWidth,
-                                               outputHeight: outputHeight,
-                                               colorFormat: finalColorFormat)
+                                                inputHeight: inputHeight,
+                                                outputWidth: outputWidth,
+                                                outputHeight: outputHeight,
+                                                colorFormat: finalColorFormat)
             }
             
             // Fallback to spatial scaler if temporal is not available
             if tempScaler == nil {
                 spatialScaler = makeLegacySpatialScaler(inputWidth: inputWidth,
-                                                 inputHeight: inputHeight,
-                                                 outputWidth: outputWidth,
-                                                 outputHeight: outputHeight,
-                                                 colorFormat: finalColorFormat)
+                                                        inputHeight: inputHeight,
+                                                        outputWidth: outputWidth,
+                                                        outputHeight: outputHeight,
+                                                        colorFormat: finalColorFormat)
             }
         }
         
@@ -1485,7 +1491,7 @@ class LecacyUpScaleRenderer {
             return
         }
         legacyCommandBuffer.encodeWaitForEvent(computeEvent, value: gpuFrameIndex)
-
+        
         if let temporalScaler = temporalScaler,
            let upscaledTexture = upscaledTexture,
            let depthTexture = depthTexture,
@@ -1507,7 +1513,7 @@ class LecacyUpScaleRenderer {
             legacySpatialScaler.outputTexture = upscaledTexture
             legacySpatialScaler.encode(commandBuffer: legacyCommandBuffer)
         }
-
+        
         guard let renderPassDescriptor = view.currentRenderPassDescriptor else { return }
         guard let renderEncoder = legacyCommandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else {
             return
@@ -1521,7 +1527,7 @@ class LecacyUpScaleRenderer {
             renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
         renderEncoder.endEncoding()
-
+        
         legacyCommandBuffer.present(drawable)
         legacyCommandBuffer.encodeSignalEvent(endFrameEvent, value: gpuFrameIndex)
         legacyCommandBuffer.commit()
@@ -1587,10 +1593,10 @@ class MTL4UpScaleRenderer {
     }
     
     private func makeSpatialScaler(inputWidth: Int,
-                                         inputHeight: Int,
-                                         outputWidth: Int,
-                                         outputHeight: Int,
-                                         colorFormat: MTLPixelFormat) -> MTL4FXSpatialScaler? {
+                                   inputHeight: Int,
+                                   outputWidth: Int,
+                                   outputHeight: Int,
+                                   colorFormat: MTLPixelFormat) -> MTL4FXSpatialScaler? {
         guard MTLFXSpatialScalerDescriptor.supportsDevice(device) else { return nil }
         let descriptor = MTLFXSpatialScalerDescriptor()
         descriptor.colorTextureFormat = colorFormat
@@ -1642,19 +1648,19 @@ class MTL4UpScaleRenderer {
             // Try temporal scaler first if enabled
             if useTemporalScaler {
                 tempScaler = makeTemporalScaler(inputWidth: inputWidth,
-                                               inputHeight: inputHeight,
-                                               outputWidth: outputWidth,
-                                               outputHeight: outputHeight,
+                                                inputHeight: inputHeight,
+                                                outputWidth: outputWidth,
+                                                outputHeight: outputHeight,
                                                 colorFormat: finalColorFormat)
             }
             
             // Fallback to spatial scaler if temporal is not available
             if tempScaler == nil {
                 spaScaler = makeSpatialScaler(inputWidth: inputWidth,
-                                                 inputHeight: inputHeight,
-                                                 outputWidth: outputWidth,
-                                                 outputHeight: outputHeight,
-                                                 colorFormat: finalColorFormat)
+                                              inputHeight: inputHeight,
+                                              outputWidth: outputWidth,
+                                              outputHeight: outputHeight,
+                                              colorFormat: finalColorFormat)
             }
         }
         
@@ -1694,7 +1700,7 @@ class MTL4UpScaleRenderer {
             self.commandBuffer.beginCommandBuffer(allocator: commandAllocator)
             commandBuffer = self.commandBuffer
         }
-
+        
         if let temporalScaler = temporalScaler,
            let upscaledTexture = upscaledTexture,
            let depthTexture = depthTexture,
@@ -1718,7 +1724,7 @@ class MTL4UpScaleRenderer {
             spatialScaler.fence = device.makeFence()
             spatialScaler.encode(commandBuffer: commandBuffer)
         }
-
+        
         guard let renderPassDescriptor = view.currentMTL4RenderPassDescriptor else {
             commandBuffer.endCommandBuffer()
             commandQueue.commit([commandBuffer])
@@ -1741,7 +1747,7 @@ class MTL4UpScaleRenderer {
             renderEncoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6)
         }
         renderEncoder.endEncoding()
-
+        
         commandBuffer.endCommandBuffer()
         commandQueue.waitForDrawable(drawable)
         commandQueue.commit([commandBuffer])
@@ -1812,7 +1818,7 @@ class LegacyFramePresenter: FramePresenter {
     }
 }
 
-extension MTL4UpScaleRenderer: FramePresenter {    
+extension MTL4UpScaleRenderer: FramePresenter {
     func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, drawable: CAMetalDrawable, commandBuffer: MTL4CommandBuffer) {
         self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
