@@ -347,10 +347,17 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             
             float3 shadingNormal = worldSpaceSurfaceNormal;
             if (hasNormalMap) {
-                constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
-                float3 nMap = resource.normalMap.sample(sampler, texCoord).xyz;
-                accumulatedColor = nMap;
-                break;
+                float3 tangent;
+                float3 bitangent;
+                if (computeTangentBasis(resource.positions, resource.uvs, intersection, resource.indices, tangent, bitangent)) {
+                    float3 worldT = (objectToWorldSpaceTransform * float4(tangent, 0)).xyz;
+                    worldT = normalize(worldT - worldSpaceSurfaceNormal * dot(worldT, worldSpaceSurfaceNormal));
+                    float3 worldBOrtho = normalize(cross(worldSpaceSurfaceNormal, worldT));
+                    
+                    constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
+                    float3 nMap = resource.normalMap.sample(sampler, texCoord).xyz * 2.0f - 1.0f;
+                    shadingNormal = normalize(nMap.x * worldT + nMap.y * worldBOrtho + nMap.z * worldSpaceSurfaceNormal);
+                }
             }
             
             // Choose a random light source to sample.
