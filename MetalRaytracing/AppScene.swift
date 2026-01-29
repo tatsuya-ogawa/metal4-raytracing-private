@@ -7,7 +7,7 @@
 
 import MetalKit
 
-class DragonScene: Scene {
+class AppScene: Scene {
     override init(size: CGSize, device: MTLDevice) {
         super.init(size: size, device: device)
         

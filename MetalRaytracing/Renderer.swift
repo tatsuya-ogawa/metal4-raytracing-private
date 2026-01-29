@@ -203,7 +203,7 @@ class Renderer: NSObject {
         self.gpuFrameIndex = UInt64(maxFramesInFlight)
         self.endFrameEvent.signaledValue = UInt64(maxFramesInFlight - 1)
         
-        self.scene = DragonScene(size: size, device: device)
+        self.scene = AppScene(size: size, device: device)
         self.cameraTarget = scene.cameraTarget
         self.cameraAzimuth = scene.cameraAzimuth
         self.cameraElevation = scene.cameraElevation
