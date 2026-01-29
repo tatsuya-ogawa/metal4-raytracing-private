@@ -59,20 +59,67 @@ class Submesh {
 private extension Material {
     init(material: MDLMaterial?) {
         self.init()
-        if let baseColor = material?.property(with: .baseColor), baseColor.type == .float3 {
-            self.baseColor = baseColor.float3Value
+        // Default to white so missing/texture-only materials don't render black.
+        self.baseColor = SIMD3<Float>(repeating: 1.0)
+
+        if let baseColor = material?.property(with: .baseColor),
+           let color = baseColor.asFloat3() {
+            self.baseColor = color
+        } else if let baseColor = material?.property(with: .baseColor),
+                  baseColor.type == .texture {
+            self.baseColor = SIMD3<Float>(repeating: 1.0)
         }
-        if let emission = material?.property(with: .emission), emission.type == .float3 {
-            self.emission = emission.float3Value
+
+        if let emission = material?.property(with: .emission),
+           let color = emission.asFloat3() {
+            self.emission = color
         }
-        if let specular = material?.property(with: .specular), specular.type == .float3 {
-            self.specular = specular.float3Value
+
+        if let specular = material?.property(with: .specular),
+           let color = specular.asFloat3() {
+            self.specular = color
         }
-        if let specularExponent = material?.property(with: .specularExponent), specularExponent.type == .float3 {
+
+        if let specularExponent = material?.property(with: .specularExponent),
+           specularExponent.type == .float {
             self.specularExponent = specularExponent.floatValue
         }
-        if let refractionIndex = material?.property(with: .materialIndexOfRefraction), refractionIndex.type == .float {
+
+        if let refractionIndex = material?.property(with: .materialIndexOfRefraction),
+           refractionIndex.type == .float {
             self.refractionIndex = refractionIndex.floatValue
+        }
+    }
+}
+
+private extension MDLMaterialProperty {
+    func asFloat3() -> SIMD3<Float>? {
+        switch type {
+        case .float3:
+            return float3Value
+        case .float4:
+            let v = float4Value
+            return SIMD3<Float>(v.x, v.y, v.z)
+        case .float:
+            let v = floatValue
+            return SIMD3<Float>(repeating: v)
+        case .color:
+            guard let cgColor = color,
+                  let components = cgColor.components,
+                  !components.isEmpty else {
+                return nil
+            }
+            let count = components.count
+            if count >= 3 {
+                return SIMD3<Float>(Float(components[0]),
+                                    Float(components[1]),
+                                    Float(components[2]))
+            } else {
+                let v = Float(components[0])
+                return SIMD3<Float>(repeating: v)
+            }
+        default:
+            return nil
         }
     }
 }

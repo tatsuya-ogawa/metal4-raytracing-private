@@ -22,6 +22,8 @@ struct TriangleResources {
 
 constant int resourcesStride [[function_constant(0)]];
 constant int maxSubmeshes [[function_constant(1)]];
+constant bool debugForceUnlit [[function_constant(2)]];
+constant bool debugShowBaseColor [[function_constant(3)]];
 
 constant short constNumbers[64] = { 41, 38, 64, 45, 35, 59, 44, 11, 54, 29, 47, 26, 19, 22, 24, 7, 1, 23, 50, 9, 5, 52, 4, 56, 39, 0, 55, 25, 53, 16, 14, 13, 18, 15, 40, 60, 63, 21, 51, 30, 32, 10, 12, 33, 36, 6, 43, 57, 42, 62, 20, 28, 31, 17, 46, 34, 37, 3, 61, 58, 2, 27, 49, 8 };
 
@@ -158,7 +160,7 @@ struct Resource
 kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                              constant Uniforms & uniforms [[ buffer(BufferIndexUniforms) ]],
                              acceleration_structure<instancing> accelerationStructure [[ buffer(BufferIndexAccelerationStructure) ]],
-                             device Resource *resources [[ buffer(BufferIndexResources) ]],
+                             device uchar *resources [[ buffer(BufferIndexResources) ]],
                              device MTLIndirectAccelerationStructureInstanceDescriptor *instances [[ buffer(BufferIndexInstanceDescriptors) ]],
                              device Light *lights [[ buffer(BufferIndexLights) ]],
                              texture2d<unsigned int, access::read> randomTexture [[ texture(TextureIndexRandom) ]],
@@ -280,12 +282,29 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float3 worldSpaceIntersectionPoint = ray.origin + ray.direction * intersection.distance;
             int maxSubmeshes2 = maxSubmeshes;
             int resourceIndex = instanceIndex * maxSubmeshes2 + geometryIndex2;
-            Resource resource = resources[resourceIndex];
+            uint resourceOffset = (uint)resourceIndex * (uint)resourcesStride;
+            device Resource *resource = (device Resource *)(resources + resourceOffset);
             
-            float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource.normals, intersection, resource.indices);
-            float3 worldSpaceSurfaceNormal = (objectToWorldSpaceTransform * float4(objectSpaceSurfaceNormal, 0)).xyz;
-            worldSpaceSurfaceNormal = normalize(worldSpaceSurfaceNormal);
-            float3 surfaceColor = resource.material->baseColor;
+            float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource->normals, intersection, resource->indices);
+            float3x3 objectToWorld3x3 = float3x3(objectToWorldSpaceTransform[0].xyz,
+                                                 objectToWorldSpaceTransform[1].xyz,
+                                                 objectToWorldSpaceTransform[2].xyz);
+            float3x3 normalMatrix = transpose(objectToWorld3x3);
+            float3 worldSpaceSurfaceNormal = normalMatrix * objectSpaceSurfaceNormal;
+            float normalLength = length(worldSpaceSurfaceNormal);
+            if (normalLength < 1e-4f) {
+                worldSpaceSurfaceNormal = -ray.direction;
+            } else {
+                worldSpaceSurfaceNormal /= normalLength;
+            }
+            if (dot(worldSpaceSurfaceNormal, ray.direction) > 0.0f) {
+                worldSpaceSurfaceNormal = -worldSpaceSurfaceNormal;
+            }
+            float3 surfaceColor = debugForceUnlit ? float3(1.0f, 0.2f, 0.8f) : resource->material->baseColor;
+            if (debugForceUnlit || debugShowBaseColor) {
+                accumulatedColor += surfaceColor;
+                break;
+            }
             
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
@@ -371,13 +390,14 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 
                 // Add a small offset to the intersection point to avoid intersecting the same
                 // triangle again.
-                shadowRay.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
+                float rayBias = max(1e-4f, intersection.distance * 1e-4f);
+                shadowRay.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * rayBias;
 
                 // Travel towards the light source.
                 shadowRay.direction = worldSpaceLightDirection;
 
                 // Don't overshoot the light source.
-                shadowRay.max_distance = lightDistance - 1e-3f;
+                shadowRay.max_distance = max(lightDistance - rayBias, 0.0f);
 
                 // Shadow rays check only whether there is an object between the intersection point
                 // and the light source. Tell Metal to return after finding any intersection.
@@ -411,7 +431,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
             worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, worldSpaceSurfaceNormal);
 
-            ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
+            float rayBias = max(1e-4f, intersection.distance * 1e-4f);
+            ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * rayBias;
             ray.direction = worldSpaceSampleDirection;
         }
         

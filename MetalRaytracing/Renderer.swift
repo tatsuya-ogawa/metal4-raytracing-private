@@ -238,6 +238,10 @@ class Renderer: NSObject {
         functionConstants.setConstantValue(&resourceStride, type: .int, index: 0)
         var maxSubmeshes = Int32(self.maxSubmeshes)
         functionConstants.setConstantValue(&maxSubmeshes, type: .int, index: 1)
+        var debugForceUnlit = false
+        functionConstants.setConstantValue(&debugForceUnlit, type: .bool, index: 2)
+        var debugShowBaseColor = false
+        functionConstants.setConstantValue(&debugShowBaseColor, type: .bool, index: 3)
         
         do {
             computeDescriptor.computeFunction = try library.makeFunction(name: "raytracingKernel", constantValues: functionConstants)
