@@ -759,6 +759,9 @@ class Renderer: NSObject {
             for mesh in model.meshes {
                 allocations.append(mesh.vertexBuffer)
                 allocations.append(mesh.normalBuffer)
+                if let uvBuffer = mesh.uvBuffer {
+                    allocations.append(uvBuffer)
+                }
                 if let jointIndexBuffer = mesh.jointIndexBuffer {
                     allocations.append(jointIndexBuffer)
                 }
@@ -768,6 +771,7 @@ class Renderer: NSObject {
                 for submesh in mesh.submeshes {
                     allocations.append(submesh.indexBuffer)
                     allocations.append(submesh.materialBuffer)
+                    allocations.append(submesh.baseColorTexture)
                 }
             }
         }

@@ -45,29 +45,40 @@ class Submesh {
         let textureLoader = MTKTextureLoader(device: device)
         var texture: MTLTexture? = nil
         if let material = mdlSubmesh.material,
-           let baseColorProperty = material.property(with: .baseColor),
-           baseColorProperty.type == .string || baseColorProperty.type == .URL,
-           let source = baseColorProperty.urlValue ?? (baseColorProperty.stringValue != nil ? URL(string: baseColorProperty.stringValue!) : nil) {
-            
-            do {
-                let options: [MTKTextureLoader.Option : Any] = [
-                    .generateMipmaps: true,
-                    .textureUsage: MTLTextureUsage.shaderRead.rawValue,
-                    .textureStorageMode: MTLStorageMode.private.rawValue
-                ]
-                texture = try textureLoader.newTexture(URL: source, options: options)
-                self.material.hasTexture = true
-                self.material.baseColor = SIMD3<Float>(repeating: 1.0)
-            } catch {
-                print("Failed to load texture for \(modelName): \(error)")
-                // Fallback attempt: check bundle resources if the URL seems relative
-                let filename = source.lastPathComponent
-                if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
-                    if let loadedTex = try? textureLoader.newTexture(URL: bundleURL, options: nil) {
-                        texture = loadedTex
-                        self.material.hasTexture = true
-                        self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+           let baseColorProperty = material.property(with: .baseColor) {
+            let options: [MTKTextureLoader.Option : Any] = [
+                .generateMipmaps: true,
+                .textureUsage: MTLTextureUsage.shaderRead.rawValue,
+                .textureStorageMode: MTLStorageMode.private.rawValue
+            ]
+
+            if baseColorProperty.type == .string || baseColorProperty.type == .URL,
+               let source = baseColorProperty.urlValue ?? (baseColorProperty.stringValue != nil ? URL(string: baseColorProperty.stringValue!) : nil) {
+                do {
+                    texture = try textureLoader.newTexture(URL: source, options: options)
+                    self.material.hasTexture = true
+                    self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+                } catch {
+                    print("Failed to load texture for \(modelName): \(error)")
+                    // Fallback attempt: check bundle resources if the URL seems relative
+                    let filename = source.lastPathComponent
+                    if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
+                        if let loadedTex = try? textureLoader.newTexture(URL: bundleURL, options: options) {
+                            texture = loadedTex
+                            self.material.hasTexture = true
+                            self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+                        }
                     }
+                }
+            } else if baseColorProperty.type == .texture,
+                      let sampler = baseColorProperty.textureSamplerValue,
+                      let mdlTexture = sampler.texture {
+                do {
+                    texture = try textureLoader.newTexture(texture: mdlTexture, options: options)
+                    self.material.hasTexture = true
+                    self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+                } catch {
+                    print("Failed to load MDL texture for \(modelName): \(error)")
                 }
             }
         }
