@@ -1269,7 +1269,7 @@ class Renderer: NSObject {
         if canUseMTL4AccelerationStructures(device: device){
             refitMTL4AccelerationStructures(computeEncoder: computeEncoder)
         }else{
-            refitLegacyAccelerationStructures(computeEncoder: computeEncoder)
+//            refitLegacyAccelerationStructures(computeEncoder: computeEncoder)
         }
         computeEncoder.endEncoding()
     }
