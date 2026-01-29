@@ -73,9 +73,16 @@ class Submesh {
             let colorOptions: [MTKTextureLoader.Option : Any] = [
                 .generateMipmaps: true,
                 .textureUsage: MTLTextureUsage.shaderRead.rawValue,
-                .textureStorageMode: MTLStorageMode.private.rawValue
+                .textureStorageMode: MTLStorageMode.private.rawValue,
+                .SRGB: true
             ]
             let normalOptions: [MTKTextureLoader.Option : Any] = [
+                .generateMipmaps: true,
+                .textureUsage: MTLTextureUsage.shaderRead.rawValue,
+                .textureStorageMode: MTLStorageMode.private.rawValue,
+                .SRGB: false
+            ]
+            let linearOptions: [MTKTextureLoader.Option : Any] = [
                 .generateMipmaps: true,
                 .textureUsage: MTLTextureUsage.shaderRead.rawValue,
                 .textureStorageMode: MTLStorageMode.private.rawValue,
@@ -123,25 +130,27 @@ class Submesh {
                 }
             }
             if let roughnessProperty = material.property(with: .roughness) {
-                if let loaded = loadTexture(from: roughnessProperty, options: colorOptions) {
+                if let loaded = loadTexture(from: roughnessProperty, options: linearOptions) {
                     roughnessTexture = loaded
                     self.material.textureFlags |= materialTextureRoughness
                 }
             }
             
             if let metallicProperty = material.property(with: .metallic) {
-                 if let loaded = loadTexture(from: metallicProperty, options: colorOptions) {
+                 if let loaded = loadTexture(from: metallicProperty, options: linearOptions) {
                      metallicTexture = loaded
                      self.material.textureFlags |= materialTextureMetallic
                  }
              }
             
+#if ENABLE_AO
             if let aoProperty = material.property(with: .ambientOcclusion) {
-                 if let loaded = loadTexture(from: aoProperty, options: colorOptions) {
-                     aoTexture = loaded
-                     self.material.textureFlags |= materialTextureAO
-                 }
-             }
+                if let loaded = loadTexture(from: aoProperty, options: linearOptions) {
+                    aoTexture = loaded
+                    self.material.textureFlags |= materialTextureAO
+                }
+            }
+#endif
             
             if let emissionProperty = material.property(with: .emission) {
                  if let loaded = loadTexture(from: emissionProperty, options: colorOptions) {

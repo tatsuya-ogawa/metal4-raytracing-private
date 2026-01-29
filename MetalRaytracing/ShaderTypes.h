@@ -128,6 +128,10 @@ struct Material {
 #define MATERIAL_TEXTURE_AO (1u << 4)
 #define MATERIAL_TEXTURE_EMISSION (1u << 5)
 
+#ifndef ENABLE_AO
+#define ENABLE_AO 0
+#endif
+
 typedef NS_ENUM(NSInteger, DebugTextureMode) {
   DebugTextureModeNone = 0,
   DebugTextureModeBaseColor = 1,

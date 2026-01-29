@@ -357,7 +357,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             bool hasNormalMap = (textureFlags & MATERIAL_TEXTURE_NORMAL) != 0;
             bool hasRoughnessMap = (textureFlags & MATERIAL_TEXTURE_ROUGHNESS) != 0;
             bool hasMetallicMap = (textureFlags & MATERIAL_TEXTURE_METALLIC) != 0;
+#if ENABLE_AO
             bool hasAOMap = (textureFlags & MATERIAL_TEXTURE_AO) != 0;
+#else
+            bool hasAOMap = false;
+#endif
             bool hasEmissionMap = (textureFlags & MATERIAL_TEXTURE_EMISSION) != 0;
             
             float2 texCoord = float2(0.0f);
@@ -389,9 +393,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             }
             
             float ao = 1.0f;
+#if ENABLE_AO
             if (hasAOMap) {
                 ao = resource.aoMap.sample(sampler, texCoord).x;
             }
+#endif
             
             float3 emission = resource.material->emission;
             if (hasEmissionMap) {
@@ -414,7 +420,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 } else if (uniforms.debugTextureMode == DebugTextureModeMetallic) {
                     debugColor = float3(metallic);
                 } else if (uniforms.debugTextureMode == DebugTextureModeAO) {
+#if ENABLE_AO
                     debugColor = float3(ao);
+#else
+                    debugColor = float3(1.0f, 0.0f, 1.0f); // AO disabled
+#endif
                 } else if (uniforms.debugTextureMode == DebugTextureModeEmission) {
                     debugColor = emission;
                 }
@@ -438,7 +448,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 
             float perceptualRoughness = clamp(roughness, 0.04f, 1.0f);
             float alpha = perceptualRoughness * perceptualRoughness;
-            float3 diffuseColor = albedo * ao;
+            float3 diffuseColor = albedo;
             float3 F0 = mix(float3(0.04f), albedo, metallic);
             float3 V = normalize(-ray.direction);
 
@@ -562,7 +572,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             }
 
             // Update throughput for next bounce (diffuse only)
-            color *= diffuseColor * (1.0f - metallic);
+            // Apply AO to indirect only to avoid darkening direct lighting too much.
+            color *= diffuseColor * (1.0f - metallic) * ao;
             
             // Early exit if contribution becomes negligible
             if (length(color) < 0.001) {
