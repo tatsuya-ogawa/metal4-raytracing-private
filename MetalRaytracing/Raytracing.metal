@@ -177,7 +177,8 @@ struct Resource
     texture2d<float> roughnessMap [[id(7)]];
     texture2d<float> metallicMap [[id(8)]];
     texture2d<float> aoMap [[id(9)]];
-    texture2d<float> emissionMap [[id(10)]];
+    texture2d<float> opacityMap [[id(10)]];
+    texture2d<float> emissionMap [[id(11)]];
 };
 
 inline bool computeTangentBasis(device float3 *positions,
@@ -362,10 +363,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 #else
             bool hasAOMap = false;
 #endif
+            bool hasOpacityMap = (textureFlags & MATERIAL_TEXTURE_OPACITY) != 0;
             bool hasEmissionMap = (textureFlags & MATERIAL_TEXTURE_EMISSION) != 0;
             
             float2 texCoord = float2(0.0f);
-            if (hasBaseColorMap || hasNormalMap || hasRoughnessMap || hasMetallicMap || hasAOMap || hasEmissionMap) {
+            if (hasBaseColorMap || hasNormalMap || hasRoughnessMap || hasMetallicMap || hasAOMap || hasOpacityMap || hasEmissionMap) {
                 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
                 // Flip Y coordinate for USDZ textures (OpenGL style UV -> Metal style)
                 texCoord.y = 1.0f - texCoord.y;
@@ -398,6 +400,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 ao = resource.aoMap.sample(sampler, texCoord).x;
             }
 #endif
+
+            float opacity = 1.0f;
+            if (hasOpacityMap) {
+                opacity = resource.opacityMap.sample(sampler, texCoord).x;
+            }
             
             float3 emission = resource.material->emission;
             if (hasEmissionMap) {
@@ -444,6 +451,49 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                     float3 nMap = resource.normalMap.sample(sampler, texCoord).xyz * 2.0f - 1.0f;
                     shadingNormal = normalize(nMap.x * worldT + nMap.y * worldBOrtho + nMap.z * worldSpaceSurfaceNormal);
                 }
+            }
+
+            float clampedOpacity = clamp(opacity, 0.0f, 1.0f);
+            float ior = max(resource.material->refractionIndex, 1.0f);
+            if (clampedOpacity < 0.999f || ior > 1.01f) {
+                float3 N = shadingNormal;
+                float3 I = ray.direction;
+                float cosi = clamp(dot(-I, N), -1.0f, 1.0f);
+                float etaI = 1.0f;
+                float etaT = ior;
+                if (cosi < 0.0f) {
+                    cosi = -cosi;
+                    N = -N;
+                    float tmp = etaI; etaI = etaT; etaT = tmp;
+                }
+                float eta = etaI / etaT;
+                float k = 1.0f - eta * eta * (1.0f - cosi * cosi);
+                
+                float f0 = (etaT - etaI) / (etaT + etaI);
+                f0 = f0 * f0;
+                float F = f0 + (1.0f - f0) * pow(clamp(1.0f - cosi, 0.0f, 1.0f), 5.0f);
+                
+                float transmission = 1.0f - clampedOpacity;
+                float reflectWeight = F;
+                float refractWeight = (1.0f - F) * transmission;
+                float totalWeight = max(reflectWeight + refractWeight, 1e-4f);
+                float reflectProb = reflectWeight / totalWeight;
+                
+                float choice = halton(offset + frameOffset, 2 + bounce * 5 + 5);
+                
+                if (k < 0.0f || choice < reflectProb) {
+                    float3 reflectDir = normalize(I - 2.0f * dot(I, N) * N);
+                    ray.origin = worldSpaceIntersectionPoint + reflectDir * 1e-3f;
+                    ray.direction = reflectDir;
+                    color *= totalWeight;
+                } else {
+                    float cosT = sqrt(max(k, 0.0f));
+                    float3 refractDir = normalize(eta * I + (eta * cosi - cosT) * N);
+                    ray.origin = worldSpaceIntersectionPoint + refractDir * 1e-3f;
+                    ray.direction = refractDir;
+                    color *= totalWeight * albedo;
+                }
+                continue;
             }
 
             float perceptualRoughness = clamp(roughness, 0.04f, 1.0f);

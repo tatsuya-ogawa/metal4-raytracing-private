@@ -117,7 +117,6 @@ struct Material {
   vector_float3 emission;
   float specularExponent;
   float refractionIndex;
-  float dissolve;
   unsigned int textureFlags;
 };
 
@@ -127,6 +126,7 @@ struct Material {
 #define MATERIAL_TEXTURE_METALLIC (1u << 3)
 #define MATERIAL_TEXTURE_AO (1u << 4)
 #define MATERIAL_TEXTURE_EMISSION (1u << 5)
+#define MATERIAL_TEXTURE_OPACITY (1u << 6)
 
 #ifndef ENABLE_AO
 #define ENABLE_AO 0

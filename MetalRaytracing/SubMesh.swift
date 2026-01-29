@@ -13,6 +13,7 @@ let materialTextureRoughness: UInt32 = 1 << 2
 let materialTextureMetallic: UInt32 = 1 << 3
 let materialTextureAO: UInt32 = 1 << 4
 let materialTextureEmission: UInt32 = 1 << 5
+let materialTextureOpacity: UInt32 = 1 << 6
 
 class Submesh {
     let mtkSubmesh: MTKSubmesh
@@ -28,6 +29,7 @@ class Submesh {
     var roughnessTexture: MTLTexture
     var metallicTexture: MTLTexture
     var aoTexture: MTLTexture
+    var opacityTexture: MTLTexture
     var emissionTexture: MTLTexture
     
     let mask: Int32
@@ -45,6 +47,7 @@ class Submesh {
         res.append(roughnessTexture)
         res.append(metallicTexture)
         res.append(aoTexture)
+        res.append(opacityTexture)
         res.append(emissionTexture)
         return res
     }
@@ -68,6 +71,7 @@ class Submesh {
         var roughnessTexture: MTLTexture? = nil
         var metallicTexture: MTLTexture? = nil
         var aoTexture: MTLTexture? = nil
+        var opacityTexture: MTLTexture? = nil
         var emissionTexture: MTLTexture? = nil
         if let material = mdlSubmesh.material {
             let colorOptions: [MTKTextureLoader.Option : Any] = [
@@ -158,6 +162,13 @@ class Submesh {
                      self.material.textureFlags |= materialTextureEmission
                  }
              }
+
+            if let opacityProperty = material.property(with: .opacity) {
+                if let loaded = loadTexture(from: opacityProperty, options: linearOptions) {
+                    opacityTexture = loaded
+                    self.material.textureFlags |= materialTextureOpacity
+                }
+            }
         }
         
         // Fallback to white texture if no texture found or loading failed
@@ -190,7 +201,7 @@ class Submesh {
         
         self.normalMapTexture = normalTexture!
         
-        // Fallback for others (Roughness = 1.0 (White), Metallic = 0.0 (Black), AO = 1.0 (White), Emission = 0.0 (Black))
+        // Fallback for others (Roughness = 1.0 (White), Metallic = 0.0 (Black), AO = 1.0 (White), Opacity = 1.0 (White), Emission = 0.0 (Black))
         if roughnessTexture == nil || aoTexture == nil {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
             descriptor.usage = .shaderRead
@@ -203,6 +214,16 @@ class Submesh {
         }
         self.roughnessTexture = roughnessTexture!
         self.aoTexture = aoTexture!
+        if opacityTexture == nil {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+            descriptor.usage = .shaderRead
+            if let whiteTex = device.makeTexture(descriptor: descriptor) {
+                var white: UInt32 = 0xFFFFFFFF
+                whiteTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
+                opacityTexture = whiteTex
+            }
+        }
+        self.opacityTexture = opacityTexture!
         
         if metallicTexture == nil || emissionTexture == nil {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
@@ -251,6 +272,7 @@ private extension Material {
     init(material: MDLMaterial?) {
         self.init()
         self.textureFlags = 0
+        self.refractionIndex = 1.0
         if let baseColor = material?.property(with: .baseColor), baseColor.type == .float3 {
             self.baseColor = baseColor.float3Value
         }else if let baseColor = material?.property(with: .baseColor), baseColor.type == .texture {

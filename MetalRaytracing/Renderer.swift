@@ -790,6 +790,7 @@ class Renderer: NSObject {
                     allocations.append(submesh.roughnessTexture)
                     allocations.append(submesh.metallicTexture)
                     allocations.append(submesh.aoTexture)
+                    allocations.append(submesh.opacityTexture)
                     allocations.append(submesh.emissionTexture)
                 }
             }
