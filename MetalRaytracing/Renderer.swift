@@ -1032,7 +1032,8 @@ class Renderer: NSObject {
 #endif
         }
     }
-
+    func refitLegacyAccelerationStructures(computeEncoder: MTL4ComputeCommandEncoder) {
+    }
     func refitMTL4AccelerationStructures(computeEncoder: MTL4ComputeCommandEncoder) {
         // --- AS Refit Pass ---
         func bufferRange(_ buffer: MTLBuffer, offset: Int = 0, length: Int? = nil) -> MTL4BufferRange {
@@ -1180,7 +1181,7 @@ class Renderer: NSObject {
         if canUseMTL4AccelerationStructures(device: device){
             refitMTL4AccelerationStructures(computeEncoder: computeEncoder)
         }else{
-            
+            refitLegacyAccelerationStructures(computeEncoder: computeEncoder)
         }
         computeEncoder.endEncoding()
     }
