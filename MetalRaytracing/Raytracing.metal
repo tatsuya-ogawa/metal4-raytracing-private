@@ -283,19 +283,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             Resource resource = resources[resourceIndex];
             
             float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource.normals, intersection, resource.indices);
-            float3x3 objectToWorld3x3 = float3x3(objectToWorldSpaceTransform[0].xyz,
-                                                 objectToWorldSpaceTransform[1].xyz,
-                                                 objectToWorldSpaceTransform[2].xyz);
-            float3x3 normalMatrix = transpose(objectToWorld3x3);
-            float3 worldSpaceSurfaceNormal = normalMatrix * objectSpaceSurfaceNormal;
-            float normalLength = length(worldSpaceSurfaceNormal);
-            if (normalLength < 1e-4f) {
+            float3 worldSpaceSurfaceNormal = (objectToWorldSpaceTransform * float4(objectSpaceSurfaceNormal, 0)).xyz;
+            worldSpaceSurfaceNormal = normalize(worldSpaceSurfaceNormal);
+            // for invalid normal model
+            if (length(objectSpaceSurfaceNormal) < 1e-10f) {
                 worldSpaceSurfaceNormal = -ray.direction;
-            } else {
-                worldSpaceSurfaceNormal /= normalLength;
-            }
-            if (dot(worldSpaceSurfaceNormal, ray.direction) > 0.0f) {
-                worldSpaceSurfaceNormal = -worldSpaceSurfaceNormal;
             }
             float3 surfaceColor = resource.material->baseColor;
             
