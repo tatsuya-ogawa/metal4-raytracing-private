@@ -423,8 +423,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
             worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, worldSpaceSurfaceNormal);
 
-            float rayBias = max(1e-4f, intersection.distance * 1e-4f);
-            ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * rayBias;
+            ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
             ray.direction = worldSpaceSampleDirection;
         }
         
