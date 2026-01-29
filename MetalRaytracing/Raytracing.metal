@@ -22,8 +22,6 @@ struct TriangleResources {
 
 constant int resourcesStride [[function_constant(0)]];
 constant int maxSubmeshes [[function_constant(1)]];
-constant bool debugForceUnlit [[function_constant(2)]];
-constant bool debugShowBaseColor [[function_constant(3)]];
 
 constant short constNumbers[64] = { 41, 38, 64, 45, 35, 59, 44, 11, 54, 29, 47, 26, 19, 22, 24, 7, 1, 23, 50, 9, 5, 52, 4, 56, 39, 0, 55, 25, 53, 16, 14, 13, 18, 15, 40, 60, 63, 21, 51, 30, 32, 10, 12, 33, 36, 6, 43, 57, 42, 62, 20, 28, 31, 17, 46, 34, 37, 3, 61, 58, 2, 27, 49, 8 };
 
@@ -160,7 +158,7 @@ struct Resource
 kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                              constant Uniforms & uniforms [[ buffer(BufferIndexUniforms) ]],
                              acceleration_structure<instancing> accelerationStructure [[ buffer(BufferIndexAccelerationStructure) ]],
-                             device uchar *resources [[ buffer(BufferIndexResources) ]],
+                             device Resource *resources [[ buffer(BufferIndexResources) ]],
                              device MTLIndirectAccelerationStructureInstanceDescriptor *instances [[ buffer(BufferIndexInstanceDescriptors) ]],
                              device Light *lights [[ buffer(BufferIndexLights) ]],
                              texture2d<unsigned int, access::read> randomTexture [[ texture(TextureIndexRandom) ]],
@@ -282,10 +280,9 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             float3 worldSpaceIntersectionPoint = ray.origin + ray.direction * intersection.distance;
             int maxSubmeshes2 = maxSubmeshes;
             int resourceIndex = instanceIndex * maxSubmeshes2 + geometryIndex2;
-            uint resourceOffset = (uint)resourceIndex * (uint)resourcesStride;
-            device Resource *resource = (device Resource *)(resources + resourceOffset);
+            Resource resource = resources[resourceIndex];
             
-            float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource->normals, intersection, resource->indices);
+            float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource.normals, intersection, resource.indices);
             float3x3 objectToWorld3x3 = float3x3(objectToWorldSpaceTransform[0].xyz,
                                                  objectToWorldSpaceTransform[1].xyz,
                                                  objectToWorldSpaceTransform[2].xyz);
@@ -300,12 +297,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             if (dot(worldSpaceSurfaceNormal, ray.direction) > 0.0f) {
                 worldSpaceSurfaceNormal = -worldSpaceSurfaceNormal;
             }
-            float3 surfaceColor = debugForceUnlit ? float3(1.0f, 0.2f, 0.8f) : resource->material->baseColor;
-            if (debugForceUnlit || debugShowBaseColor) {
-                accumulatedColor += surfaceColor;
-                break;
-            }
-            
+            float3 surfaceColor = resource.material->baseColor;
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
             int lightIndex = min((int)(lightSample * uniforms.lightCount), uniforms.lightCount - 1);
