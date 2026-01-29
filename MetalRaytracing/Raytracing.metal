@@ -298,6 +298,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 worldSpaceSurfaceNormal = -worldSpaceSurfaceNormal;
             }
             float3 surfaceColor = resource.material->baseColor;
+            
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
             int lightIndex = min((int)(lightSample * uniforms.lightCount), uniforms.lightCount - 1);
@@ -382,14 +383,13 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 
                 // Add a small offset to the intersection point to avoid intersecting the same
                 // triangle again.
-                float rayBias = max(1e-4f, intersection.distance * 1e-4f);
-                shadowRay.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * rayBias;
+                shadowRay.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
 
                 // Travel towards the light source.
                 shadowRay.direction = worldSpaceLightDirection;
 
                 // Don't overshoot the light source.
-                shadowRay.max_distance = max(lightDistance - rayBias, 0.0f);
+                shadowRay.max_distance = lightDistance - 1e-3f;
 
                 // Shadow rays check only whether there is an object between the intersection point
                 // and the light source. Tell Metal to return after finding any intersection.
