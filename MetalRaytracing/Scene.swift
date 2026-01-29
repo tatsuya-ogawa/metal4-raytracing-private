@@ -53,6 +53,22 @@ class Scene {
         models[index].setRotationY(angle: angle)
         isDirty = true
     }
+
+    func setLightIntensity(_ intensity: Float) {
+        // Update all lights to this intensity
+        for i in 0..<lights.count {
+            lights[i].color = SIMD3<Float>(intensity, intensity, intensity)
+        }
+        updateLightBuffer()
+    }
+    
+    private func updateLightBuffer() {
+        let pointer = lightBuffer.contents()
+        pointer.copyMemory(from: lights, byteCount: MemoryLayout<Light>.stride * lights.count)
+#if os(macOS)
+        lightBuffer.didModifyRange(0..<lightBuffer.length)
+#endif
+    }
     
     init(size: CGSize, device: MTLDevice) {
         self.camera = Scene.setupCamera(size: size)

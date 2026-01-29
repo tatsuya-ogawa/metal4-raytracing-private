@@ -145,11 +145,18 @@ class GameViewController: NSViewController {
         debugPopup.target = self
         debugPopup.action = #selector(debugTextureChanged(_:))
         
+        // Light Intensity control
+        let lightLabel = NSTextField(labelWithString: "Light Intensity:")
+        lightLabel.font = NSFont.systemFont(ofSize: 12)
+        
+        let lightSlider = NSSlider(value: 4.0, minValue: 0.0, maxValue: 50.0, target: self, action: #selector(lightIntensityChanged(_:)))
+        lightSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        
         let hint = NSTextField(labelWithString: "Drag: Orbit  Pinch: Zoom  M: Toggle MetalFX")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -245,6 +252,11 @@ class GameViewController: NSViewController {
     @objc private func debugTextureChanged(_ sender: NSPopUpButton) {
         guard let renderer = renderer else { return }
         renderer.debugTextureMode = Int32(sender.indexOfSelectedItem)
+    }
+    
+    @objc private func lightIntensityChanged(_ sender: NSSlider) {
+        guard let renderer = renderer else { return }
+        renderer.setLightIntensity(sender.floatValue)
     }
     
     override var acceptsFirstResponder: Bool { return true }
@@ -473,6 +485,28 @@ class GameViewController: UIViewController {
         bouncesContainer.addArrangedSubview(bouncesLabel)
         bouncesContainer.addArrangedSubview(bouncesSegmented)
         
+        // Light Intensity control
+        let lightContainer = UIStackView()
+        lightContainer.axis = .horizontal
+        lightContainer.spacing = 8
+        lightContainer.alignment = .center
+        
+        let lightLabel = UILabel()
+        lightLabel.text = "Light: 4.0"
+        lightLabel.font = UIFont.systemFont(ofSize: 13)
+        lightLabel.textColor = .label
+        lightLabel.tag = 996 // For update
+        
+        let lightSlider = UISlider()
+        lightSlider.minimumValue = 0.0
+        lightSlider.maximumValue = 50.0
+        lightSlider.value = 4.0
+        lightSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        lightSlider.addTarget(self, action: #selector(lightIntensityChanged(_:)), for: .valueChanged)
+        
+        lightContainer.addArrangedSubview(lightLabel)
+        lightContainer.addArrangedSubview(lightSlider)
+        
         // Render scale control (for MetalFX)
         let scaleContainer = UIStackView()
         scaleContainer.axis = .horizontal
@@ -547,7 +581,7 @@ class GameViewController: UIViewController {
         debugContainer.addArrangedSubview(debugLabel)
         debugContainer.addArrangedSubview(debugButton)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, bouncesContainer, upscalerContainer, scaleContainer, hint])
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -653,6 +687,17 @@ class GameViewController: UIViewController {
         if let container = sender.superview,
            let label = container.viewWithTag(998) as? UILabel {
             label.text = "Bounces: \(bounces)"
+        }
+    }
+    
+    @objc private func lightIntensityChanged(_ sender: UISlider) {
+        guard let renderer = renderer else { return }
+        renderer.setLightIntensity(sender.value)
+        
+        // Update label
+        if let container = sender.superview,
+           let label = container.viewWithTag(996) as? UILabel {
+            label.text = String(format: "Light: %.1f", sender.value)
         }
     }
     

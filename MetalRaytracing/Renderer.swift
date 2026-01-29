@@ -132,6 +132,11 @@ class Renderer: NSObject {
         }
     }
     
+    func setLightIntensity(_ intensity: Float) {
+        scene.setLightIntensity(intensity)
+        frameIndex = 0
+    }
+    
     var uniformBuffer: MTLBuffer!
     var resourcesBuffer: MTLBuffer!
     var instanceDescriptorBuffer: MTLBuffer!
