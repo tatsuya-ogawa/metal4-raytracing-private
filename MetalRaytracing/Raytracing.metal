@@ -292,12 +292,14 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 worldSpaceSurfaceNormal = -ray.direction;
             }
             
-            // Sample Texture
-            float2 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
-            constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
-            float4 textureColor = resource.baseColorMap.sample(sampler, texCoord);
-            
-            float3 surfaceColor = resource.material->baseColor * textureColor.rgb;
+            float3 surfaceColor = resource.material->baseColor;
+            if (resource.material->hasTexture) {
+                // Sample Texture
+                float2 texCoord = interpolateVertexAttribute(resource.uvs, intersection, resource.indices);
+                constexpr sampler sampler(min_filter::linear, mag_filter::linear, mip_filter::linear, address::repeat);
+                float4 textureColor = resource.baseColorMap.sample(sampler, texCoord);
+                surfaceColor *= textureColor.rgb;
+            }
             
             // Choose a random light source to sample.
             float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);

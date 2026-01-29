@@ -56,12 +56,18 @@ class Submesh {
                     .textureStorageMode: MTLStorageMode.private.rawValue
                 ]
                 texture = try textureLoader.newTexture(URL: source, options: options)
+                self.material.hasTexture = true
+                self.material.baseColor = SIMD3<Float>(repeating: 1.0)
             } catch {
                 print("Failed to load texture for \(modelName): \(error)")
                 // Fallback attempt: check bundle resources if the URL seems relative
                 let filename = source.lastPathComponent
                 if let bundleURL = Bundle.main.url(forResource: "AssetResources/\(filename)", withExtension: nil) {
-                    try? texture = textureLoader.newTexture(URL: bundleURL, options: nil)
+                    if let loadedTex = try? textureLoader.newTexture(URL: bundleURL, options: nil) {
+                        texture = loadedTex
+                        self.material.hasTexture = true
+                        self.material.baseColor = SIMD3<Float>(repeating: 1.0)
+                    }
                 }
             }
         }
@@ -114,6 +120,7 @@ class Submesh {
 private extension Material {
     init(material: MDLMaterial?) {
         self.init()
+        self.hasTexture = false
         if let baseColor = material?.property(with: .baseColor), baseColor.type == .float3 {
             self.baseColor = baseColor.float3Value
         }else if let baseColor = material?.property(with: .baseColor), baseColor.type == .texture {
