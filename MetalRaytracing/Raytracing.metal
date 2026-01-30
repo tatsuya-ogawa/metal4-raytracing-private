@@ -777,14 +777,26 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
         float3 prevColor = prevTex.read(tid).xyz;
         float historyWeight = clamp(uniforms.accumulationWeight, 0.0f, 0.95f);
         if (uniforms.enableMotionAdaptiveAccumulation != 0) {
-            float2 motionForAccum = hadPrimaryHit ? motionVector : prevMotion;
             float rightScale = max(length(uniforms.camera.right), 1e-5f);
             float upScale = max(length(uniforms.camera.up), 1e-5f);
-            float2 motionPixels = float2(
-                motionForAccum.x * (float(uniforms.width) / (2.0f * rightScale)),
-                motionForAccum.y * (float(uniforms.height) / (2.0f * upScale))
+            
+            // Calculate motion pixels for current frame
+            float2 currentMotionPixels = float2(
+                motionVector.x * (float(uniforms.width) / (2.0f * rightScale)),
+                motionVector.y * (float(uniforms.height) / (2.0f * upScale))
             );
-            float motionMag = length(motionPixels);
+            
+            // Calculate motion pixels for previous frame
+            float2 prevMotionPixels = float2(
+                prevMotion.x * (float(uniforms.width) / (2.0f * rightScale)),
+                prevMotion.y * (float(uniforms.height) / (2.0f * upScale))
+            );
+            
+            // Use the maximum motion to determine accumulation weight.
+            // This handles cases where an object stops (current is 0, prev was high)
+            // or disocclusion (current is 0 (background), prev was high (foreground object))
+            float motionMag = max(length(currentMotionPixels), length(prevMotionPixels));
+            
             float low = max(uniforms.motionAccumulationLowThresholdPixels, 0.0f);
             float high = max(uniforms.motionAccumulationHighThresholdPixels, low + 1e-3f);
             float t = clamp((motionMag - low) / (high - low), 0.0f, 1.0f);
