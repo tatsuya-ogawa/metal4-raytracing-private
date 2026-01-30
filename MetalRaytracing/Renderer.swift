@@ -118,6 +118,13 @@ class Renderer: NSObject {
             frameIndex = 0
         }
     }
+
+    // Exponential moving average weight for accumulation (0 = no history)
+    var accumulationWeight: Float = 0.9 {
+        didSet {
+            frameIndex = 0
+        }
+    }
     
     // Max ray bounces (higher = more realistic lighting, slower)
     var maxBounces: Int32 = 2 {
@@ -637,6 +644,7 @@ class Renderer: NSObject {
         uniforms.pointee.samplesPerPixel = samplesPerPixel
         uniforms.pointee.maxBounces = maxBounces
         uniforms.pointee.debugTextureMode = debugTextureMode
+        uniforms.pointee.accumulationWeight = accumulationWeight
         frameIndex += 1
         
         // Save current camera for next frame

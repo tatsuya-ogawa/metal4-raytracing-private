@@ -109,6 +109,7 @@ struct Uniforms {
   struct Camera camera;
   struct Camera previousCamera;
   int debugTextureMode;
+  float accumulationWeight;
 };
 
 struct Material {

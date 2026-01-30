@@ -101,10 +101,19 @@ class GameViewController: NSViewController {
         samplesLabel.font = NSFont.systemFont(ofSize: 12)
         
         let samplesPopup = NSPopUpButton()
-        samplesPopup.addItems(withTitles: ["1 - Fast", "2 - Balanced", "4 - Good", "8 - Best"])
+        samplesPopup.addItems(withTitles: ["1 - Fast", "2 - Balanced", "4 - Good", "8 - Best", "10 - High"])
         samplesPopup.selectItem(at: 1) // Default to 2
         samplesPopup.target = self
         samplesPopup.action = #selector(samplesChanged(_:))
+
+        // Accumulation weight control
+        let accumulationLabel = NSTextField(labelWithString: "Accumulation:")
+        accumulationLabel.font = NSFont.systemFont(ofSize: 12)
+        
+        let accumulationSlider = NSSlider(value: 0.9, minValue: 0.0, maxValue: 0.95, target: self, action: #selector(accumulationChanged(_:)))
+        accumulationSlider.isContinuous = true
+        accumulationSlider.controlSize = .small
+        accumulationSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
         
         // Bounces control
         let bouncesLabel = NSTextField(labelWithString: "Ray Bounces:")
@@ -121,8 +130,8 @@ class GameViewController: NSViewController {
         scaleLabel.font = NSFont.systemFont(ofSize: 12)
         
         let scalePopup = NSPopUpButton()
-        scalePopup.addItems(withTitles: ["50%", "67% (Balanced)", "75%", "100% (Native)"])
-        scalePopup.selectItem(at: 1) // Default to 67%
+        scalePopup.addItems(withTitles: ["34% (Performance)", "50%", "67% (Balanced)", "75%", "100% (Native)"])
+        scalePopup.selectItem(at: 2) // Default to 67%
         scalePopup.target = self
         scalePopup.action = #selector(renderScaleChanged(_:))
         scaleControl = scalePopup
@@ -156,7 +165,7 @@ class GameViewController: NSViewController {
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, accumulationLabel, accumulationSlider, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -210,6 +219,7 @@ class GameViewController: NSViewController {
         case 1: samplesPerPixel = 2
         case 2: samplesPerPixel = 4
         case 3: samplesPerPixel = 8
+        case 4: samplesPerPixel = 10
         default: samplesPerPixel = 4
         }
         renderer.samplesPerPixel = samplesPerPixel
@@ -224,10 +234,11 @@ class GameViewController: NSViewController {
         guard let renderer = renderer else { return }
         let scale: Float
         switch sender.indexOfSelectedItem {
-        case 0: scale = 0.5
-        case 1: scale = 0.67
-        case 2: scale = 0.75
-        case 3: scale = 1.0
+        case 0: scale = 0.34
+        case 1: scale = 0.5
+        case 2: scale = 0.67
+        case 3: scale = 0.75
+        case 4: scale = 1.0
         default: scale = 0.67
         }
         renderer.renderScale = scale
@@ -257,6 +268,11 @@ class GameViewController: NSViewController {
     @objc private func lightIntensityChanged(_ sender: NSSlider) {
         guard let renderer = renderer else { return }
         renderer.setLightIntensity(sender.floatValue)
+    }
+
+    @objc private func accumulationChanged(_ sender: NSSlider) {
+        guard let renderer = renderer else { return }
+        renderer.accumulationWeight = sender.floatValue
     }
     
     override var acceptsFirstResponder: Bool { return true }
@@ -459,12 +475,37 @@ class GameViewController: UIViewController {
         samplesLabel.textColor = .label
         samplesLabel.tag = 999 // To find and update later
         
-        let samplesSegmented = UISegmentedControl(items: ["1", "2", "4", "8"])
+        let samplesSegmented = UISegmentedControl(items: ["1", "2", "4", "8", "10"])
         samplesSegmented.selectedSegmentIndex = 1 // Default to 2
         samplesSegmented.addTarget(self, action: #selector(samplesChanged(_:)), for: .valueChanged)
         
         samplesContainer.addArrangedSubview(samplesLabel)
         samplesContainer.addArrangedSubview(samplesSegmented)
+
+        // Accumulation control
+        let accumulationContainer = UIStackView()
+        accumulationContainer.axis = .horizontal
+        accumulationContainer.spacing = 8
+        accumulationContainer.alignment = .center
+        
+        let accumulationLabel = UILabel()
+        accumulationLabel.text = "Accum: 0.90"
+        accumulationLabel.font = UIFont.systemFont(ofSize: 13)
+        accumulationLabel.textColor = .label
+        accumulationLabel.tag = 995 // For update
+        
+        let accumulationSlider = UISlider()
+        accumulationSlider.minimumValue = 0.0
+        accumulationSlider.maximumValue = 0.95
+        accumulationSlider.value = 0.9
+        accumulationSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        accumulationSlider.addTarget(self, action: #selector(accumulationChanged(_:)), for: .valueChanged)
+        if let renderer = renderer {
+            renderer.accumulationWeight = accumulationSlider.value
+        }
+        
+        accumulationContainer.addArrangedSubview(accumulationLabel)
+        accumulationContainer.addArrangedSubview(accumulationSlider)
         
         // Bounces control
         let bouncesContainer = UIStackView()
@@ -517,13 +558,13 @@ class GameViewController: UIViewController {
         scaleContainer.alignment = .center
         
         let scaleLabel = UILabel()
-        scaleLabel.text = "UpScale Ratio: 67%"
+        scaleLabel.text = "Render Scale: 67%"
         scaleLabel.font = UIFont.systemFont(ofSize: 13)
         scaleLabel.textColor = .label
         scaleLabel.tag = 997 // To find and update later
         
-        let scaleSegmented = UISegmentedControl(items: ["50%", "67%", "75%", "100%"])
-        scaleSegmented.selectedSegmentIndex = 1 // Default to 67%
+        let scaleSegmented = UISegmentedControl(items: ["34%", "50%", "67%", "75%", "100%"])
+        scaleSegmented.selectedSegmentIndex = 2 // Default to 67%
         scaleSegmented.addTarget(self, action: #selector(renderScaleChanged(_:)), for: .valueChanged)
         self.scaleControl = scaleSegmented
         
@@ -584,7 +625,7 @@ class GameViewController: UIViewController {
         debugContainer.addArrangedSubview(debugLabel)
         debugContainer.addArrangedSubview(debugButton)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, accumulationContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -671,6 +712,7 @@ class GameViewController: UIViewController {
         case 1: samplesPerPixel = 2
         case 2: samplesPerPixel = 4
         case 3: samplesPerPixel = 8
+        case 4: samplesPerPixel = 10
         default: samplesPerPixel = 4
         }
         renderer?.samplesPerPixel = samplesPerPixel
@@ -703,21 +745,34 @@ class GameViewController: UIViewController {
             label.text = String(format: "Light: %.1f", sender.value)
         }
     }
+
+    @objc private func accumulationChanged(_ sender: UISlider) {
+        renderer?.accumulationWeight = sender.value
+        
+        // Update label
+        if let container = sender.superview,
+           let label = container.viewWithTag(995) as? UILabel {
+            label.text = String(format: "Accum: %.2f", sender.value)
+        }
+    }
     
     @objc private func renderScaleChanged(_ sender: UISegmentedControl) {
         let scale: Float
         let labelText: String
         switch sender.selectedSegmentIndex {
-        case 0: 
+        case 0:
+            scale = 0.34
+            labelText = "34%"
+        case 1:
             scale = 0.5
             labelText = "50%"
-        case 1: 
+        case 2:
             scale = 0.67
             labelText = "67%"
-        case 2: 
+        case 3:
             scale = 0.75
             labelText = "75%"
-        case 3: 
+        case 4:
             scale = 1.0
             labelText = "100%"
         default: 

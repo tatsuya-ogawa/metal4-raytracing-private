@@ -682,10 +682,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
     // Average this frame's sample with all of the previous frames.
     if (uniforms.frameIndex > 0) {
         float3 prevColor = prevTex.read(tid).xyz;
-        prevColor *= uniforms.frameIndex;
-
-        totalColor += prevColor;
-        totalColor /= (uniforms.frameIndex + 1);
+        float historyWeight = clamp(uniforms.accumulationWeight, 0.0f, 0.95f);
+        totalColor = mix(totalColor, prevColor, historyWeight);
     }
 
     dstTex.write(float4(totalColor, 1.0f), tid);
