@@ -114,6 +114,7 @@ struct Uniforms {
   struct Camera previousCamera;
   int debugTextureMode;
   float accumulationWeight;
+  int enableDenoiseGBuffer;
 };
 
 struct Material {

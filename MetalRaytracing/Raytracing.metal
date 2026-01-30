@@ -466,7 +466,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 }
             }
 
-            if (!wroteGBuffer && sampleIndex == 0) {
+            if (uniforms.enableDenoiseGBuffer != 0 && !wroteGBuffer && sampleIndex == 0) {
                 float roughnessForOutput = clamp(roughness, 0.0f, 1.0f);
                 float3 diffuseAlbedo = albedo * (1.0f - metallic);
                 float3 specularAlbedo = mix(float3(0.04f), albedo, metallic);
@@ -712,9 +712,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
     // Write depth and motion for temporal scaler (if textures are bound)
     depthTex.write(primaryDepth, tid);
     motionTex.write(float4(motionVector, 0.0f, 0.0f), tid);
-    diffuseAlbedoTex.write(outDiffuseAlbedo, tid);
-    specularAlbedoTex.write(outSpecularAlbedo, tid);
-    normalTex.write(outNormal, tid);
-    roughnessTex.write(outRoughness, tid);
+    if (uniforms.enableDenoiseGBuffer != 0) {
+        diffuseAlbedoTex.write(outDiffuseAlbedo, tid);
+        specularAlbedoTex.write(outSpecularAlbedo, tid);
+        normalTex.write(outNormal, tid);
+        roughnessTex.write(outRoughness, tid);
+    }
     }
 }

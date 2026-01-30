@@ -665,6 +665,7 @@ class Renderer: NSObject {
         uniforms.pointee.maxBounces = maxBounces
         uniforms.pointee.debugTextureMode = debugTextureMode
         uniforms.pointee.accumulationWeight = accumulationWeight
+        uniforms.pointee.enableDenoiseGBuffer = useTemporalDenoiser ? 1 : 0
         frameIndex += 1
         
         // Save current camera for next frame
