@@ -115,6 +115,7 @@ class GameViewController: NSViewController {
         accumulationSlider.controlSize = .small
         accumulationSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
         
+        
         // Bounces control
         let bouncesLabel = NSTextField(labelWithString: "Ray Bounces:")
         bouncesLabel.font = NSFont.systemFont(ofSize: 12)
@@ -296,6 +297,7 @@ class GameViewController: NSViewController {
         guard let renderer = renderer else { return }
         renderer.accumulationWeight = sender.floatValue
     }
+    
     
     override var acceptsFirstResponder: Bool { return true }
     
@@ -528,6 +530,7 @@ class GameViewController: UIViewController {
         
         accumulationContainer.addArrangedSubview(accumulationLabel)
         accumulationContainer.addArrangedSubview(accumulationSlider)
+        
         
         // Bounces control
         let bouncesContainer = UIStackView()
@@ -827,6 +830,7 @@ class GameViewController: UIViewController {
         }
     }
     
+    
     @objc private func renderScaleChanged(_ sender: UISegmentedControl) {
         let scale: Float
         let labelText: String
@@ -1032,4 +1036,3 @@ class GameViewController: UIViewController {
     }
 }
 #endif
-

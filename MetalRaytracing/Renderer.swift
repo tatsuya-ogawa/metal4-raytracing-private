@@ -146,6 +146,7 @@ class Renderer: NSObject {
         }
     }
     
+    
     // Max ray bounces (higher = more realistic lighting, slower)
     var maxBounces: Int32 = 2 {
         didSet {
@@ -1073,8 +1074,6 @@ class Renderer: NSObject {
         // Reset dirty flag if we proceeding
         if scene.isDirty {
             scene.isDirty = false
-            // Reset accumulation
-            frameIndex = 0
         }
         
         let steps = Int(elapsed / skinningDeltaTime)
@@ -1082,16 +1081,8 @@ class Renderer: NSObject {
         if steps > 0 {
             lastSkinningUpdateTime += skinningDeltaTime * Double(steps)
         }
-        var didAdvanceAnimation = false
         for model in scene.models {
             model.update(deltaTime: deltaTime)
-            if model.animation != nil, deltaTime > 0 {
-                didAdvanceAnimation = true
-            }
-        }
-        if didAdvanceAnimation {
-            // Reset accumulation when animation advances to avoid temporal ghosting.
-            frameIndex = 0
         }
         return true
     }
