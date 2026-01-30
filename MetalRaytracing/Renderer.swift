@@ -218,7 +218,7 @@ class Renderer: NSObject {
         if canUseMTL4AccelerationStructures(device: device){
             self.framePresenter = MTL4UpScaleRenderer(device: device, library: library, endFrameEvent: endFrameEvent, commandQueue: self.commandQueue, metal4Compiler: self.metal4Compiler!)!
         }else{
-            self.framePresenter = LegacyFramePresenter(renderer: LecacyUpScaleRenderer(device: device, library: library, endFrameEvent: endFrameEvent)!, commandQueue: self.commandQueue)
+            self.framePresenter = LegacyFramePresenter(renderer: LecacyUpScaleRenderer(device: device, library: library, commandQueue: legacyCommandQueue, endFrameEvent: endFrameEvent)!, commandQueue: self.commandQueue)
         }
         
         // Set player model index if needed, e.g. find "Dragon" or just 0
@@ -1457,13 +1457,9 @@ class LecacyUpScaleRenderer {
     var useTemporalScaler: Bool = false
     var isMetalFXEnabled: Bool = true
     
-    init?(device: MTLDevice, library: MTLLibrary, endFrameEvent: MTLSharedEvent) {
+    init?(device: MTLDevice, library: MTLLibrary, commandQueue: MTLCommandQueue ,endFrameEvent: MTLSharedEvent) {
         self.device = device
         self.endFrameEvent = endFrameEvent
-        
-        guard let commandQueue = device.makeCommandQueue() else {
-            return nil
-        }
         self.legacyCommandQueue = commandQueue
         
         let legacyDescriptor = MTLRenderPipelineDescriptor()
