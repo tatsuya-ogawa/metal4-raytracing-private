@@ -261,11 +261,11 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             // Add a random offset to the pixel coordinates for antialiasing.
             float2 r = float2(halton(offset + frameOffset, 0),
                               halton(offset + frameOffset, 1));
-        pixel += r;
+            float2 samplePixel = (float2)tid + r;
         
-        // Map pixel coordinates to -1..1.
-        float2 uv = (float2)pixel / float2(uniforms.width, uniforms.height);
-        uv = uv * 2.0 - 1.0;
+            // Map pixel coordinates to -1..1.
+            float2 uv = samplePixel / float2(uniforms.width, uniforms.height);
+            uv = uv * 2.0 - 1.0;
         
         constant Camera & camera = uniforms.camera;
         
