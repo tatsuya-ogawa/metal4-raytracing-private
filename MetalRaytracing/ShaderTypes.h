@@ -115,6 +115,12 @@ struct Uniforms {
   int debugTextureMode;
   float accumulationWeight;
   int enableDenoiseGBuffer;
+  int shadingMode;
+};
+
+typedef NS_ENUM(NSInteger, ShadingMode) {
+  ShadingModePBR = 0,
+  ShadingModeLegacy = 1
 };
 
 struct Material {
