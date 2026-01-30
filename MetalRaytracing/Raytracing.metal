@@ -642,28 +642,72 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 }
             }
 
-            // Update throughput for next bounce (diffuse only)
-            // Apply AO to indirect only to avoid darkening direct lighting too much.
-            color *= diffuseColor * (1.0f - metallic) * ao;
-            
+            // Choose indirect direction using a simple diffuse/specular mixture.
+            float pSpec = clamp(max(F0.x, max(F0.y, F0.z)), 0.05f, 0.95f);
+            float lobeChoice = halton(offset + frameOffset, 2 + step * 5 + 3);
+
+            float3 worldSpaceSampleDirection;
+            float pdfDiffuse = 0.0f;
+            float pdfSpecular = 0.0f;
+            float3 H = float3(0.0f);
+
+            if (lobeChoice < pSpec) {
+                float2 u = float2(halton(offset + frameOffset, 2 + step * 5 + 4),
+                                  halton(offset + frameOffset, 2 + step * 5 + 5));
+                float phi = 2.0f * M_PI_F * u.x;
+                float cos_phi;
+                float sin_phi = sincos(phi, cos_phi);
+                float a = max(alpha, 0.02f);
+                float cosTheta = sqrt((1.0f - u.y) / (1.0f + (a * a - 1.0f) * u.y));
+                float sinTheta = sqrt(max(1.0f - cosTheta * cosTheta, 0.0f));
+                float3 hLocal = float3(sinTheta * cos_phi, cosTheta, sinTheta * sin_phi);
+                float3 t = normalize(cross(shadingNormal, float3(0.0072f, 1.0f, 0.0034f)));
+                float3 b = cross(t, shadingNormal);
+                H = normalize(hLocal.x * t + hLocal.y * shadingNormal + hLocal.z * b);
+
+                worldSpaceSampleDirection = normalize(reflect(-V, H));
+
+                float NdotH = saturate(dot(shadingNormal, H));
+                float VdotH = saturate(dot(V, H));
+                float D = distributionGGX(NdotH, alpha);
+                pdfSpecular = D * NdotH / max(4.0f * VdotH, 1e-4f);
+            } else {
+                float2 u = float2(halton(offset + frameOffset, 2 + step * 5 + 6),
+                                  halton(offset + frameOffset, 2 + step * 5 + 7));
+                worldSpaceSampleDirection = sampleCosineWeightedHemisphere(u);
+                worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
+                float NdotL = saturate(dot(shadingNormal, worldSpaceSampleDirection));
+                pdfDiffuse = NdotL / M_PI_F;
+                H = normalize(V + worldSpaceSampleDirection);
+            }
+
+            float NdotL = saturate(dot(shadingNormal, worldSpaceSampleDirection));
+            if (NdotL <= 0.0f) {
+                break;
+            }
+
+            float NdotV = saturate(dot(shadingNormal, V));
+            float NdotH = saturate(dot(shadingNormal, H));
+            float VdotH = saturate(dot(V, H));
+            float3 F = fresnelSchlick(VdotH, F0);
+            float D = distributionGGX(NdotH, alpha);
+            float k = (perceptualRoughness + 1.0f);
+            k = (k * k) / 8.0f;
+            float G = geometrySmith(NdotV, NdotL, k);
+            float3 specular = (D * G) * F / max(4.0f * NdotV * NdotL, 1e-4f);
+            float3 kS = F;
+            float3 kD = (1.0f - kS) * (1.0f - metallic);
+            float3 diffuse = kD * diffuseColor / M_PI_F;
+            diffuse *= ao;
+
+            float pdf = pSpec * pdfSpecular + (1.0f - pSpec) * pdfDiffuse;
+            float3 brdf = diffuse + specular;
+            color *= brdf * NdotL / max(pdf, 1e-4f);
+
             // Early exit if contribution becomes negligible
             if (length(color) < 0.001) {
                 break;
             }
-
-            // Next choose a random direction to continue the path of the ray. This will
-            // cause light to bounce between surfaces. The sample could apply a fair bit of math
-            // to compute the fraction of light reflected by the current intersection point to the
-            // previous point from the next point. However, by choosing a random direction with
-            // probability proportional to the cosine (dot product) of the angle between the
-            // sample direction and surface normal, the math entirely cancels out except for
-            // multiplying by the surface color. This sampling strategy also reduces the amount
-            // of noise in the output image.
-            r = float2(halton(offset + frameOffset, 2 + step * 5 + 3),
-                       halton(offset + frameOffset, 2 + step * 5 + 4));
-
-            float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
-            worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
 
             ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
             ray.direction = worldSpaceSampleDirection;
