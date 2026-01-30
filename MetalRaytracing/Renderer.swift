@@ -2006,8 +2006,7 @@ class MTL4UpScaleRenderer {
             temporalDenoisedScaler.normalTexture = normalTexture
             temporalDenoisedScaler.roughnessTexture = roughnessTexture
             temporalDenoisedScaler.outputTexture = upscaledTexture
-//            temporalDenoisedScaler.inputContentWidth = accumulationTargets[0].width
-//            temporalDenoisedScaler.inputContentHeight = accumulationTargets[0].height
+            // need fence otherwise "failed assertion `_outputTextureBarrierStages not set" raised
             temporalDenoisedScaler.fence = device.makeFence()
             temporalDenoisedScaler.encode(commandBuffer: commandBuffer)
         } else if let temporalScaler = temporalScaler,
@@ -2021,6 +2020,7 @@ class MTL4UpScaleRenderer {
             temporalScaler.outputTexture = upscaledTexture
             temporalScaler.inputContentWidth = accumulationTargets[0].width
             temporalScaler.inputContentHeight = accumulationTargets[0].height
+            // need fence otherwise "failed assertion `_outputTextureBarrierStages not set" raised
             temporalScaler.fence = device.makeFence()
             temporalScaler.encode(commandBuffer: commandBuffer)
         } else if let spatialScaler = spatialScaler,
@@ -2030,6 +2030,7 @@ class MTL4UpScaleRenderer {
             spatialScaler.inputContentWidth = accumulationTargets[0].width
             spatialScaler.inputContentHeight = accumulationTargets[0].height
             spatialScaler.outputTexture = upscaledTexture
+            // need fence otherwise "failed assertion `_outputTextureBarrierStages not set" raised
             spatialScaler.fence = device.makeFence()
             spatialScaler.encode(commandBuffer: commandBuffer)
         }
