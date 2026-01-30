@@ -505,7 +505,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 float totalWeight = max(reflectWeight + refractWeight, 1e-4f);
                 float reflectProb = reflectWeight / totalWeight;
                 
-                float choice = halton(offset + frameOffset, 2 + step * 5 + 5);
+                float choice = halton(offset + frameOffset, 2 + step * 6 + 5);
                 
                 if (k < 0.0f || choice < reflectProb) {
                     float3 reflectDir = normalize(I - 2.0f * dot(I, N) * N);
@@ -548,7 +548,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             accumulatedColor += color * emission;
             
             // Choose a random light source to sample.
-            float lightSample = halton(offset + frameOffset, 2 + step * 5 + 0);
+            float lightSample = halton(offset + frameOffset, 2 + step * 6 + 0);
             int lightIndex = min((int)(lightSample * uniforms.lightCount), uniforms.lightCount - 1);
             
             device Light &light = lights[lightIndex];
@@ -560,8 +560,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             if (light.type == LightTypeAreaLight) {
                 
                 // Choose a random point to sample on the light source.
-                r = float2(halton(offset + frameOffset, 2 + step * 5 + 1),
-                                  halton(offset + frameOffset, 2 + step * 5 + 2));
+                r = float2(halton(offset + frameOffset, 2 + step * 6 + 1),
+                                  halton(offset + frameOffset, 2 + step * 6 + 2));
 
                 // Sample the lighting between the intersection point and the point on the area light.
                 sampleAreaLight(light, r, worldSpaceIntersectionPoint, worldSpaceLightDirection,
