@@ -574,9 +574,9 @@ class GameViewController: UIViewController {
 
         // Motion-adaptive accumulation (iOS)
         let motionAccumContainer = UIStackView()
-        motionAccumContainer.axis = .horizontal
-        motionAccumContainer.spacing = 8
-        motionAccumContainer.alignment = .center
+        motionAccumContainer.axis = .vertical
+        motionAccumContainer.spacing = 2
+        motionAccumContainer.alignment = .leading
         
         let motionAccumLabel = UILabel()
         motionAccumLabel.text = "Motion Accum"
@@ -591,9 +591,9 @@ class GameViewController: UIViewController {
         motionAccumContainer.addArrangedSubview(motionAccumSwitch)
         
         let motionMinContainer = UIStackView()
-        motionMinContainer.axis = .horizontal
-        motionMinContainer.spacing = 8
-        motionMinContainer.alignment = .center
+        motionMinContainer.axis = .vertical
+        motionMinContainer.spacing = 2
+        motionMinContainer.alignment = .leading
         
         let motionMinLabel = UILabel()
         let motionMinValue = renderer?.motionAccumulationMinWeight ?? 0.1
@@ -613,9 +613,9 @@ class GameViewController: UIViewController {
         motionMinContainer.addArrangedSubview(motionMinSlider)
         
         let motionLowContainer = UIStackView()
-        motionLowContainer.axis = .horizontal
-        motionLowContainer.spacing = 8
-        motionLowContainer.alignment = .center
+        motionLowContainer.axis = .vertical
+        motionLowContainer.spacing = 2
+        motionLowContainer.alignment = .leading
         
         let motionLowLabel = UILabel()
         let motionLowValue = renderer?.motionAccumulationLowThresholdPixels ?? 0.5
@@ -635,9 +635,9 @@ class GameViewController: UIViewController {
         motionLowContainer.addArrangedSubview(motionLowSlider)
         
         let motionHighContainer = UIStackView()
-        motionHighContainer.axis = .horizontal
-        motionHighContainer.spacing = 8
-        motionHighContainer.alignment = .center
+        motionHighContainer.axis = .vertical
+        motionHighContainer.spacing = 2
+        motionHighContainer.alignment = .leading
         
         let motionHighLabel = UILabel()
         let motionHighValue = renderer?.motionAccumulationHighThresholdPixels ?? 4.0
@@ -793,7 +793,7 @@ class GameViewController: UIViewController {
         shadingContainer.addArrangedSubview(shadingLabel)
         shadingContainer.addArrangedSubview(shadingSegment)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, shadingContainer, samplesContainer, accumulationContainer, motionAccumContainer, motionMinContainer, motionLowContainer, motionHighContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, shadingContainer, samplesContainer, accumulationContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, motionAccumContainer, motionMinContainer, motionLowContainer, motionHighContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
