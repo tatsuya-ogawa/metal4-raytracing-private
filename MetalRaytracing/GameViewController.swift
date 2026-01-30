@@ -638,8 +638,19 @@ class GameViewController: UIViewController {
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        container.contentView.addSubview(stack)
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = true
+
+        container.contentView.addSubview(scrollView)
+        scrollView.addSubview(stack)
         mtkView.addSubview(container)
+
+        let fitHeight = container.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: 16)
+        fitHeight.priority = .defaultHigh
+        let maxHeight = container.heightAnchor.constraint(lessThanOrEqualTo: mtkView.safeAreaLayoutGuide.heightAnchor, constant: -24)
+        maxHeight.priority = .required
 
         NSLayoutConstraint.activate([
             // Button constraints
@@ -648,15 +659,26 @@ class GameViewController: UIViewController {
             toggleBtn.widthAnchor.constraint(equalToConstant: 44),
             toggleBtn.heightAnchor.constraint(equalToConstant: 44),
 
-            // Stack constraints within container
-            stack.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: container.contentView.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor, constant: -8),
+            // Scroll view constraints within container
+            scrollView.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: container.contentView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor),
+
+            // Stack constraints within scroll view
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -8),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -20),
 
             // Container constraints - attached to toggle button
             container.leadingAnchor.constraint(equalTo: toggleBtn.leadingAnchor),
-            container.topAnchor.constraint(equalTo: toggleBtn.bottomAnchor, constant: 8)
+            container.topAnchor.constraint(equalTo: toggleBtn.bottomAnchor, constant: 8),
+            container.trailingAnchor.constraint(lessThanOrEqualTo: mtkView.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            container.bottomAnchor.constraint(lessThanOrEqualTo: mtkView.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            fitHeight,
+            maxHeight
         ])
     }
 
@@ -667,6 +689,8 @@ class GameViewController: UIViewController {
             container.isHidden.toggle()
             container.alpha = container.isHidden ? 0 : 1
         }
+
+        joystickContainer?.isHidden = !container.isHidden
         
         let iconName = container.isHidden ? "eye" : "line.3.horizontal" // Eye to show, Menu to hide? Or just toggle.
         // Let's stick to the menu icon or maybe switch to 'xmark' when open.
@@ -879,6 +903,7 @@ class GameViewController: UIViewController {
         
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleJoystickPan(_:)))
         container.addGestureRecognizer(pan)
+        container.isHidden = !(controlsContainer?.isHidden ?? true)
     }
     
     @objc private func handleJoystickPan(_ gesture: UIPanGestureRecognizer) {
