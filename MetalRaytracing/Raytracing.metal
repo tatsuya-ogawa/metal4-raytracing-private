@@ -284,7 +284,10 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
         
         typename intersector<triangle_data, instancing>::result_type intersection;
                 
-        for (int bounce = 0; bounce < uniforms.maxBounces; bounce++) {
+        int bounce = 0;
+        int step = 0;
+        int transparencyPasses = 0;
+        while (bounce < uniforms.maxBounces) {
             // Get the closest intersection, not the first intersection. This is the default, but
             // the sample adjusts this property below when it casts shadow rays.
             i.accept_any_intersection(false);
@@ -455,6 +458,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 
             float clampedOpacity = clamp(opacity, 0.0f, 1.0f);
             float ior = max(resource.material->refractionIndex, 1.0f);
+            bool consumeBounce = true;
+            bool skipLighting = false;
             if (clampedOpacity < 0.999f || ior > 1.01f) {
                 float3 N = shadingNormal;
                 float3 I = ray.direction;
@@ -479,7 +484,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 float totalWeight = max(reflectWeight + refractWeight, 1e-4f);
                 float reflectProb = reflectWeight / totalWeight;
                 
-                float choice = halton(offset + frameOffset, 2 + bounce * 5 + 5);
+                float choice = halton(offset + frameOffset, 2 + step * 5 + 5);
                 
                 if (k < 0.0f || choice < reflectProb) {
                     float3 reflectDir = normalize(I - 2.0f * dot(I, N) * N);
@@ -492,6 +497,22 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                     ray.origin = worldSpaceIntersectionPoint + refractDir * 1e-3f;
                     ray.direction = refractDir;
                     color *= totalWeight * albedo;
+                    consumeBounce = false;
+                }
+                skipLighting = true;
+            }
+
+            if (skipLighting) {
+                step++;
+                if (consumeBounce) {
+                    bounce++;
+                    transparencyPasses = 0;
+                } else {
+                    transparencyPasses++;
+                    if (transparencyPasses > uniforms.maxBounces) {
+                        bounce++;
+                        transparencyPasses = 0;
+                    }
                 }
                 continue;
             }
@@ -506,7 +527,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             accumulatedColor += color * emission;
             
             // Choose a random light source to sample.
-            float lightSample = halton(offset + frameOffset, 2 + bounce * 5 + 0);
+            float lightSample = halton(offset + frameOffset, 2 + step * 5 + 0);
             int lightIndex = min((int)(lightSample * uniforms.lightCount), uniforms.lightCount - 1);
             
             device Light &light = lights[lightIndex];
@@ -518,8 +539,8 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             if (light.type == LightTypeAreaLight) {
                 
                 // Choose a random point to sample on the light source.
-                r = float2(halton(offset + frameOffset, 2 + bounce * 5 + 1),
-                                  halton(offset + frameOffset, 2 + bounce * 5 + 2));
+                r = float2(halton(offset + frameOffset, 2 + step * 5 + 1),
+                                  halton(offset + frameOffset, 2 + step * 5 + 2));
 
                 // Sample the lighting between the intersection point and the point on the area light.
                 sampleAreaLight(light, r, worldSpaceIntersectionPoint, worldSpaceLightDirection,
@@ -638,14 +659,18 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             // sample direction and surface normal, the math entirely cancels out except for
             // multiplying by the surface color. This sampling strategy also reduces the amount
             // of noise in the output image.
-            r = float2(halton(offset + frameOffset, 2 + bounce * 5 + 3),
-                       halton(offset + frameOffset, 2 + bounce * 5 + 4));
+            r = float2(halton(offset + frameOffset, 2 + step * 5 + 3),
+                       halton(offset + frameOffset, 2 + step * 5 + 4));
 
             float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
             worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
 
             ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
             ray.direction = worldSpaceSampleDirection;
+            
+            step++;
+            bounce++;
+            transparencyPasses = 0;
         }
         
         totalColor += accumulatedColor;
