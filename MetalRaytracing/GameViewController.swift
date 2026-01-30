@@ -491,8 +491,9 @@ class GameViewController: UIViewController {
         lightContainer.spacing = 8
         lightContainer.alignment = .center
         
+        let initialIntensity: Float = 15.0
         let lightLabel = UILabel()
-        lightLabel.text = "Light: 15.0"
+        lightLabel.text = "Light: \(initialIntensity)"
         lightLabel.font = UIFont.systemFont(ofSize: 13)
         lightLabel.textColor = .label
         lightLabel.tag = 996 // For update
@@ -500,10 +501,12 @@ class GameViewController: UIViewController {
         let lightSlider = UISlider()
         lightSlider.minimumValue = 0.0
         lightSlider.maximumValue = 50.0
-        lightSlider.value = 15.0
+        lightSlider.value = initialIntensity
         lightSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
         lightSlider.addTarget(self, action: #selector(lightIntensityChanged(_:)), for: .valueChanged)
-        
+        if let renderer = renderer {
+            renderer.setLightIntensity(initialIntensity)
+        }
         lightContainer.addArrangedSubview(lightLabel)
         lightContainer.addArrangedSubview(lightSlider)
         
