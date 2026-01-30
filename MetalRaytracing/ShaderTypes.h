@@ -51,7 +51,10 @@ typedef NS_ENUM(NSInteger, BufferIndex) {
   BufferIndexJointWeights = 13,
   BufferIndexJointMatrices = 14,
   BufferIndexSkinnedPositions = 15,
-  BufferIndexSkinnedNormals = 16
+  BufferIndexSkinnedNormals = 16,
+
+  // Previous frame instance descriptors (motion vectors)
+  BufferIndexPreviousInstanceDescriptors = 17
 };
 
 typedef NS_ENUM(NSInteger, TextureIndex) {

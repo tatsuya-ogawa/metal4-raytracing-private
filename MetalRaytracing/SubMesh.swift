@@ -20,6 +20,7 @@ class Submesh {
     var material: Material
     
     let positionBuffer: MTLBuffer
+    let previousPositionBuffer: MTLBuffer
     let normalBuffer: MTLBuffer
     let indexBuffer: MTLBuffer
     let materialBuffer: MTLBuffer
@@ -35,7 +36,7 @@ class Submesh {
     let mask: Int32
     
     var resources: [MTLResource] {
-        var res: [MTLResource] = [positionBuffer, normalBuffer, indexBuffer, materialBuffer]
+        var res: [MTLResource] = [positionBuffer, previousPositionBuffer, normalBuffer, indexBuffer, materialBuffer]
         if let uvBuffer = uvBuffer {
             res.append(uvBuffer)
         } else {
@@ -56,6 +57,7 @@ class Submesh {
         self.mtkSubmesh = mtkSubmesh
         self.material = Material(material: mdlSubmesh.material)
         self.positionBuffer = positionBuffer
+        self.previousPositionBuffer = positionBuffer
         self.normalBuffer = normalBuffer
         self.uvBuffer = uvBuffer
         self.positionBuffer.label = "\(modelName) Positions"

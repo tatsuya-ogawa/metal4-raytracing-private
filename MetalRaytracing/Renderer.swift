@@ -39,6 +39,7 @@ class Renderer: NSObject {
     // Key: Mesh identifier (or just simple parallel arrays if efficient)
     var skinnedVertexBuffers: [MTLBuffer] = []
     var skinnedNormalBuffers: [MTLBuffer] = []
+    var skinnedPrevVertexBuffers: [MTLBuffer] = []
     // To map which mesh uses which buffer
     var skinnedMeshIndices: [Int] = []
     
@@ -196,6 +197,7 @@ class Renderer: NSObject {
     var uniformBuffer: MTLBuffer!
     var resourcesBuffer: MTLBuffer!
     var instanceDescriptorBuffer: MTLBuffer!
+    var previousInstanceDescriptorBuffer: MTLBuffer!
     
     var instancedAccelarationStructure: MTLAccelerationStructure!
     var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
@@ -241,7 +243,7 @@ class Renderer: NSObject {
         self.library = device.makeDefaultLibrary()!
         
         let computeTableDesc = MTL4ArgumentTableDescriptor()
-        computeTableDesc.maxBufferBindCount = 10
+        computeTableDesc.maxBufferBindCount = 18
         computeTableDesc.maxTextureBindCount = 12
         self.computeTable = try! device.makeArgumentTable(descriptor: computeTableDesc)
         
@@ -393,6 +395,7 @@ class Renderer: NSObject {
         // Create skinned buffers (and persistent per-mesh uniform buffers)
         skinnedVertexBuffers.removeAll(keepingCapacity: true)
         skinnedNormalBuffers.removeAll(keepingCapacity: true)
+        skinnedPrevVertexBuffers.removeAll(keepingCapacity: true)
         skinnedMeshIndices.removeAll(keepingCapacity: true)
         skinningUniformBuffers.removeAll(keepingCapacity: true)
         jointMatrixBuffers.removeAll(keepingCapacity: true)
@@ -427,6 +430,9 @@ class Renderer: NSObject {
                     let posBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
                     posBuffer.label = "Skinned Position - model\(i)"
                     
+                    let prevPosBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
+                    prevPosBuffer.label = "Skinned Prev Position - model\(i)"
+                    
                     let nrmBuffer = device.makeBuffer(length: posSize, options: .storageModePrivate)!
                     nrmBuffer.label = "Skinned Normal - model\(i)"
                     
@@ -441,6 +447,7 @@ class Renderer: NSObject {
 #endif
                     
                     skinnedVertexBuffers.append(posBuffer)
+                    skinnedPrevVertexBuffers.append(prevPosBuffer)
                     skinnedNormalBuffers.append(nrmBuffer)
                     skinningUniformBuffers.append(uniformBuffer)
                     jointMatrixBuffers.append(jointBuffer)
@@ -465,9 +472,10 @@ class Renderer: NSObject {
                         guard let encoder = device.makeArgumentEncoder(for: submesh.resources) else { continue }
                         encoder.setArgumentBuffer(resourcesBuffer, offset: offset)
                         encoder.setBuffer(skinnedVertexBuffers[skinnedIndex], offset: 0, index: 0)
-                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 1)
-                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 2)
-                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 3)
+                        encoder.setBuffer(skinnedPrevVertexBuffers[skinnedIndex], offset: 0, index: 1)
+                        encoder.setBuffer(skinnedNormalBuffers[skinnedIndex], offset: 0, index: 2)
+                        encoder.setBuffer(submesh.indexBuffer, offset: 0, index: 3)
+                        encoder.setBuffer(submesh.materialBuffer, offset: 0, index: 4)
 #if os(macOS)
                         resourcesBuffer.didModifyRange(offset..<(offset + resourceStride))
 #endif
@@ -509,6 +517,16 @@ class Renderer: NSObject {
         
         self.instanceDescriptorBuffer = device.makeBuffer(bytes: &instanceDescriptors, length: MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride * scene.models.flatMap(\.meshes).count, options: CommonStorageMode.options)
         self.instanceDescriptorBuffer?.label = "Instance Descriptor Buffer"
+        if let instanceDescriptorBuffer {
+            previousInstanceDescriptorBuffer = device.makeBuffer(length: instanceDescriptorBuffer.length, options: CommonStorageMode.options)
+            previousInstanceDescriptorBuffer?.label = "Previous Instance Descriptor Buffer"
+            if let previousInstanceDescriptorBuffer {
+                memcpy(previousInstanceDescriptorBuffer.contents(), instanceDescriptorBuffer.contents(), instanceDescriptorBuffer.length)
+#if os(macOS)
+                previousInstanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
+#endif
+            }
+        }
         
         let instanceAccelerationStructureDescriptor = MTLInstanceAccelerationStructureDescriptor()
         let instanceCount = scene.models.reduce(0) { result, model in
@@ -619,6 +637,16 @@ class Renderer: NSObject {
                                                           length: MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride * instanceDescriptors.count,
                                                           options: CommonStorageMode.options)
         self.instanceDescriptorBuffer?.label = "Instance Descriptor Buffer"
+        if let instanceDescriptorBuffer {
+            previousInstanceDescriptorBuffer = device.makeBuffer(length: instanceDescriptorBuffer.length, options: CommonStorageMode.options)
+            previousInstanceDescriptorBuffer?.label = "Previous Instance Descriptor Buffer"
+            if let previousInstanceDescriptorBuffer {
+                memcpy(previousInstanceDescriptorBuffer.contents(), instanceDescriptorBuffer.contents(), instanceDescriptorBuffer.length)
+#if os(macOS)
+                previousInstanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
+#endif
+            }
+        }
 #if os(macOS)
         if let instanceDescriptorBuffer {
             instanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
@@ -862,6 +890,9 @@ class Renderer: NSObject {
         if let instanceDescriptorBuffer {
             allocations.append(instanceDescriptorBuffer)
         }
+        if let previousInstanceDescriptorBuffer {
+            allocations.append(previousInstanceDescriptorBuffer)
+        }
         allocations.append(scene.lightBuffer)
         if let randomTexture {
             allocations.append(randomTexture)
@@ -928,6 +959,9 @@ class Renderer: NSObject {
             allocations.append(scratchBuffer)
         }
         for buffer in skinnedVertexBuffers {
+            allocations.append(buffer)
+        }
+        for buffer in skinnedPrevVertexBuffers {
             allocations.append(buffer)
         }
         for buffer in skinnedNormalBuffers {
@@ -1115,6 +1149,12 @@ class Renderer: NSObject {
 
     func updateInstanceDescriptors() {
         if let instanceDescriptorBuffer {
+            if let previousInstanceDescriptorBuffer {
+                memcpy(previousInstanceDescriptorBuffer.contents(), instanceDescriptorBuffer.contents(), instanceDescriptorBuffer.length)
+#if os(macOS)
+                previousInstanceDescriptorBuffer.didModifyRange(0..<instanceDescriptorBuffer.length)
+#endif
+            }
             let allMeshes = scene.models.flatMap(\.meshes)
             if canUseMTL4AccelerationStructures(device: device) {
                 var instanceDescriptors = allMeshes.enumerated().map { index, mesh -> MTLIndirectAccelerationStructureInstanceDescriptor in
@@ -1362,7 +1402,23 @@ class Renderer: NSObject {
         // 2. Dispatch Skinning Kernel and Refit BLAS in one encoder for proper synchronization
         let skinnedMeshes = scene.models.flatMap { $0.meshes }.filter { $0.hasSkinning }
         // guard !skinnedMeshes.isEmpty else { return } // REMOVED GUARD
-        
+
+        // Copy current skinned positions to previous buffers for motion vectors.
+        if !skinnedMeshes.isEmpty && !skinnedPrevVertexBuffers.isEmpty {
+            if let blitEncoder = commandBuffer.makeComputeCommandEncoder() {
+                blitEncoder.label = "Skinning Prev Copy"
+                let copyCount = min(skinnedVertexBuffers.count, skinnedPrevVertexBuffers.count)
+                for i in 0..<copyCount {
+                    blitEncoder.copy(sourceBuffer: skinnedVertexBuffers[i],
+                                     sourceOffset: 0,
+                                     destinationBuffer: skinnedPrevVertexBuffers[i],
+                                     destinationOffset: 0,
+                                     size: skinnedVertexBuffers[i].length)
+                }
+                blitEncoder.endEncoding()
+            }
+        }
+
         guard let computeEncoder = commandBuffer.makeComputeCommandEncoder() else { return }
         computeEncoder.label = "Skinning + AS Refit"
         
@@ -1518,6 +1574,7 @@ extension Renderer: MTKViewDelegate {
         computeTable.setAddress(uniformAddress, index: BufferIndex.uniforms.rawValue)
         computeTable.setAddress(resourcesBuffer.gpuAddress, index: BufferIndex.resources.rawValue)
         computeTable.setAddress(instanceDescriptorBuffer!.gpuAddress, index: BufferIndex.instanceDescriptors.rawValue)
+        computeTable.setAddress(previousInstanceDescriptorBuffer!.gpuAddress, index: BufferIndex.previousInstanceDescriptors.rawValue)
         computeTable.setAddress(scene.lightBuffer.gpuAddress, index: BufferIndex.lights.rawValue)
         computeTable.setResource(instancedAccelarationStructure.gpuResourceID, bufferIndex: BufferIndex.accelerationStructure.rawValue)
         

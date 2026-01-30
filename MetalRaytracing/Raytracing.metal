@@ -168,17 +168,18 @@ inline float3 fresnelSchlick(float cosTheta, float3 F0) {
 struct Resource
 {
     device float3 *positions [[id(0)]];
-    device float3 *normals [[id(1)]];
-    device int *indices [[id(2)]];
-    device Material *material [[id(3)]];
-    device float2 *uvs [[id(4)]];
-    texture2d<float> baseColorMap [[id(5)]];
-    texture2d<float> normalMap [[id(6)]];
-    texture2d<float> roughnessMap [[id(7)]];
-    texture2d<float> metallicMap [[id(8)]];
-    texture2d<float> aoMap [[id(9)]];
-    texture2d<float> opacityMap [[id(10)]];
-    texture2d<float> emissionMap [[id(11)]];
+    device float3 *previousPositions [[id(1)]];
+    device float3 *normals [[id(2)]];
+    device int *indices [[id(3)]];
+    device Material *material [[id(4)]];
+    device float2 *uvs [[id(5)]];
+    texture2d<float> baseColorMap [[id(6)]];
+    texture2d<float> normalMap [[id(7)]];
+    texture2d<float> roughnessMap [[id(8)]];
+    texture2d<float> metallicMap [[id(9)]];
+    texture2d<float> aoMap [[id(10)]];
+    texture2d<float> opacityMap [[id(11)]];
+    texture2d<float> emissionMap [[id(12)]];
 };
 
 inline bool computeTangentBasis(device float3 *positions,
@@ -222,6 +223,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                              acceleration_structure<instancing> accelerationStructure [[ buffer(BufferIndexAccelerationStructure) ]],
                              device Resource *resources [[ buffer(BufferIndexResources) ]],
                              device MTLIndirectAccelerationStructureInstanceDescriptor *instances [[ buffer(BufferIndexInstanceDescriptors) ]],
+                             device MTLIndirectAccelerationStructureInstanceDescriptor *prevInstances [[ buffer(BufferIndexPreviousInstanceDescriptors) ]],
                              device Light *lights [[ buffer(BufferIndexLights) ]],
                              texture2d<unsigned int, access::read> randomTexture [[ texture(TextureIndexRandom) ]],
                              texture2d<float, access::read> prevTex [[ texture(TextureIndexAccumulation) ]],
@@ -308,37 +310,6 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             //intersection = i.intersect(ray, accelerationStructure, bounce == 0 ? RAY_MASK_PRIMARY : RAY_MASK_SECONDARY);
             intersection = i.intersect(ray, accelerationStructure);
             
-            // Store depth and motion for first bounce (primary ray)
-            if (bounce == 0 && sampleIndex == 0 && intersection.type != intersection_type::none) {
-                // Depth from camera
-                primaryDepth = intersection.distance;
-                
-                // Compute motion vector (current position - previous frame position)
-                float3 worldPos = ray.origin + ray.direction * intersection.distance;
-                
-                // Project current position
-                constant Camera & camera = uniforms.camera;
-                float3 viewPos = worldPos - camera.position;
-                float2 screenPos;
-                screenPos.x = dot(viewPos, camera.right);
-                screenPos.y = dot(viewPos, camera.up);
-                float depth = dot(viewPos, camera.forward);
-                screenPos /= max(depth, 0.001f);
-                
-                // Project previous position
-                constant Camera & prevCamera = uniforms.previousCamera;
-                float3 prevViewPos = worldPos - prevCamera.position;
-                float2 prevScreenPos;
-                prevScreenPos.x = dot(prevViewPos, prevCamera.right);
-                prevScreenPos.y = dot(prevViewPos, prevCamera.up);
-                float prevDepth = dot(prevViewPos, prevCamera.forward);
-                prevScreenPos /= max(prevDepth, 0.001f);
-                
-                // Motion vector in screen space
-                motionVector = screenPos - prevScreenPos;
-                hadPrimaryHit = true;
-            }
-            
             // Stop if the ray didn't hit anything and has bounced out of the scene.
             if (intersection.type == intersection_type::none)
                 break;
@@ -359,6 +330,50 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             int maxSubmeshes2 = maxSubmeshes;
             int resourceIndex = instanceIndex * maxSubmeshes2 + geometryIndex2;
             Resource resource = resources[resourceIndex];
+            
+            // Store depth and motion for first bounce (primary ray)
+            if (bounce == 0 && sampleIndex == 0) {
+                // Depth from camera
+                primaryDepth = intersection.distance;
+                
+                // Compute object-space position and previous object-space position
+                float3 objectSpacePos = interpolateVertexAttribute(resource.positions, intersection, resource.indices);
+                float3 prevObjectSpacePos = interpolateVertexAttribute(resource.previousPositions, intersection, resource.indices);
+                
+                // Current world position
+                float3 worldPos = (objectToWorldSpaceTransform * float4(objectSpacePos, 1.0)).xyz;
+                
+                // Previous world position (previous instance transform + previous skinned pos)
+                float4x4 prevObjectToWorldSpaceTransform(1.0f);
+                for (int column = 0; column < 4; column++) {
+                    for (int row = 0; row < 3; row++) {
+                        prevObjectToWorldSpaceTransform[column][row] = prevInstances[instanceIndex].transformationMatrix[column][row];
+                    }
+                }
+                float3 prevWorldPos = (prevObjectToWorldSpaceTransform * float4(prevObjectSpacePos, 1.0)).xyz;
+                
+                // Project current position
+                constant Camera & camera = uniforms.camera;
+                float3 viewPos = worldPos - camera.position;
+                float2 screenPos;
+                screenPos.x = dot(viewPos, camera.right);
+                screenPos.y = dot(viewPos, camera.up);
+                float depth = dot(viewPos, camera.forward);
+                screenPos /= max(depth, 0.001f);
+                
+                // Project previous position
+                constant Camera & prevCamera = uniforms.previousCamera;
+                float3 prevViewPos = prevWorldPos - prevCamera.position;
+                float2 prevScreenPos;
+                prevScreenPos.x = dot(prevViewPos, prevCamera.right);
+                prevScreenPos.y = dot(prevViewPos, prevCamera.up);
+                float prevDepth = dot(prevViewPos, prevCamera.forward);
+                prevScreenPos /= max(prevDepth, 0.001f);
+                
+                // Motion vector in screen space
+                motionVector = screenPos - prevScreenPos;
+                hadPrimaryHit = true;
+            }
             
             float3 objectSpaceSurfaceNormal = interpolateVertexAttribute(resource.normals, intersection, resource.indices);
             float3 worldSpaceSurfaceNormal = (objectToWorldSpaceTransform * float4(objectSpaceSurfaceNormal, 0)).xyz;
