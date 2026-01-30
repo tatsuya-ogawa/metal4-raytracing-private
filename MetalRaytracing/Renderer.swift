@@ -860,6 +860,10 @@ class Renderer: NSObject {
         for texture in accumulationTargets {
             allocations.append(texture)
         }
+        if let mtl4Presenter = framePresenter as? MTL4UpScaleRenderer,
+           let upscaledTexture = mtl4Presenter.upscaledTexture {
+            allocations.append(upscaledTexture)
+        }
         for model in scene.models {
             for mesh in model.meshes {
                 allocations.append(mesh.vertexBuffer)
@@ -2147,4 +2151,3 @@ extension MTL4UpScaleRenderer: FramePresenter {
         self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, diffuseAlbedoTexture: diffuseAlbedoTexture, specularAlbedoTexture: specularAlbedoTexture, normalTexture: normalTexture, roughnessTexture: roughnessTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
 }
-
