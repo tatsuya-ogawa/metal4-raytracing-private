@@ -1953,7 +1953,7 @@ class MTL4UpScaleRenderer {
         temporalDenoisedScaler = tempDenoiser
         
         if wantsScaler && (spatialScaler != nil || tempScaler != nil || tempDenoiser != nil) {
-            var outputUsage: MTLTextureUsage = [.shaderRead,.renderTarget,.shaderWrite]
+            var outputUsage: MTLTextureUsage = [.shaderRead]
             if let scaler = spatialScaler {
                 outputUsage.formUnion(scaler.outputTextureUsage)
             }
