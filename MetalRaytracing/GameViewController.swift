@@ -153,6 +153,13 @@ class GameViewController: NSViewController {
         debugPopup.selectItem(at: 0)
         debugPopup.target = self
         debugPopup.action = #selector(debugTextureChanged(_:))
+
+        // Shading Mode control
+        let shadingLabel = NSTextField(labelWithString: "Shading:")
+        shadingLabel.font = NSFont.systemFont(ofSize: 12)
+        
+        let shadingSegment = NSSegmentedControl(labels: ["PBR", "Legacy"], trackingMode: .selectOne, target: self, action: #selector(shadingChanged(_:)))
+        shadingSegment.selectedSegment = 0
         
         // Light Intensity control
         let lightLabel = NSTextField(labelWithString: "Light Intensity:")
@@ -165,7 +172,7 @@ class GameViewController: NSViewController {
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, samplesLabel, samplesPopup, accumulationLabel, accumulationSlider, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, shadingLabel, shadingSegment, samplesLabel, samplesPopup, accumulationLabel, accumulationSlider, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -270,6 +277,14 @@ class GameViewController: NSViewController {
     @objc private func debugTextureChanged(_ sender: NSPopUpButton) {
         guard let renderer = renderer else { return }
         renderer.debugTextureMode = Int32(sender.indexOfSelectedItem)
+    }
+
+    @objc private func shadingChanged(_ sender: NSSegmentedControl) {
+        guard let renderer = renderer else { return }
+        // Map selected segment to ShadingMode enum safely
+        if let mode = Renderer.ShadingMode(rawValue: sender.selectedSegment) {
+            renderer.shadingMode = mode
+        }
     }
     
     @objc private func lightIntensityChanged(_ sender: NSSlider) {
@@ -632,7 +647,25 @@ class GameViewController: UIViewController {
         debugContainer.addArrangedSubview(debugLabel)
         debugContainer.addArrangedSubview(debugButton)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, samplesContainer, accumulationContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
+        // Shading Mode control (iOS)
+        let shadingContainer = UIStackView()
+        shadingContainer.axis = .horizontal
+        shadingContainer.spacing = 8
+        shadingContainer.alignment = .center
+        
+        let shadingLabel = UILabel()
+        shadingLabel.text = "Shading"
+        shadingLabel.font = UIFont.systemFont(ofSize: 13)
+        shadingLabel.textColor = .label
+        
+        let shadingSegment = UISegmentedControl(items: ["PBR", "Legacy"])
+        shadingSegment.selectedSegmentIndex = 0
+        shadingSegment.addTarget(self, action: #selector(shadingChanged(_:)), for: .valueChanged)
+        
+        shadingContainer.addArrangedSubview(shadingLabel)
+        shadingContainer.addArrangedSubview(shadingSegment)
+
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, shadingContainer, samplesContainer, accumulationContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -825,6 +858,13 @@ class GameViewController: UIViewController {
             label.text = "Render Scale: \(labelText)"
         }
     }
+
+    @objc private func shadingChanged(_ sender: UISegmentedControl) {
+        guard let renderer = renderer else { return }
+        if let mode = ShadingMode(rawValue: sender.selectedSegmentIndex) {
+            renderer.shadingMode = mode
+        }
+    }
     
     @objc private func viewModeChanged(_ sender: UISegmentedControl) {
         guard let renderer = renderer else { return }
@@ -992,3 +1032,4 @@ class GameViewController: UIViewController {
     }
 }
 #endif
+

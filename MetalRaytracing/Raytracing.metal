@@ -608,6 +608,49 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
             // Scale the light color by the number of lights to compensate for the fact that
             // the sample only samples one light source at random.
             lightColor *= uniforms.lightCount;
+
+            if (uniforms.shadingMode == ShadingModeLegacy) {
+                float3 L = normalize(worldSpaceLightDirection);
+                float NdotL = saturate(dot(shadingNormal, L));
+                float3 legacyColor = color * albedo;
+
+                if (length(legacyColor) < 0.001) {
+                    break;
+                }
+
+                if (length(lightColor) > 0.0001 && NdotL > 0.0f) {
+                    struct ray shadowRay;
+                    shadowRay.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
+                    shadowRay.direction = worldSpaceLightDirection;
+                    shadowRay.max_distance = lightDistance - 1e-3f;
+
+                    i.accept_any_intersection(true);
+                    intersection = i.intersect(shadowRay, accelerationStructure);
+
+                    if (intersection.type == intersection_type::none) {
+                        accumulatedColor += legacyColor * lightColor * NdotL;
+                    }
+                }
+
+                color = legacyColor * ao;
+                if (length(color) < 0.001) {
+                    break;
+                }
+
+                r = float2(halton(offset + frameOffset, 2 + step * 5 + 3),
+                           halton(offset + frameOffset, 2 + step * 5 + 4));
+
+                float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
+                worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
+
+                ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
+                ray.direction = worldSpaceSampleDirection;
+
+                step++;
+                bounce++;
+                transparencyPasses = 0;
+                continue;
+            }
             
             if (length(lightColor) > 0.0001) {
                 float3 L = normalize(worldSpaceLightDirection);
