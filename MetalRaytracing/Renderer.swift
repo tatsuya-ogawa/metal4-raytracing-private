@@ -146,6 +146,28 @@ class Renderer: NSObject {
         }
     }
     
+    // Reduce history weight based on motion magnitude (per-pixel).
+    var useMotionAdaptiveAccumulation: Bool = true {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    var motionAccumulationMinWeight: Float = 0.1 {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    var motionAccumulationLowThresholdPixels: Float = 0.5 {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    var motionAccumulationHighThresholdPixels: Float = 4.0 {
+        didSet {
+            frameIndex = 0
+        }
+    }
+    
     
     // Max ray bounces (higher = more realistic lighting, slower)
     var maxBounces: Int32 = 2 {
@@ -677,6 +699,10 @@ class Renderer: NSObject {
         uniforms.pointee.accumulationWeight = accumulationWeight
         uniforms.pointee.enableDenoiseGBuffer = useTemporalDenoiser ? 1 : 0
         uniforms.pointee.shadingMode = Int32(shadingMode.rawValue)
+        uniforms.pointee.enableMotionAdaptiveAccumulation = useMotionAdaptiveAccumulation ? 1 : 0
+        uniforms.pointee.motionAccumulationMinWeight = motionAccumulationMinWeight
+        uniforms.pointee.motionAccumulationLowThresholdPixels = motionAccumulationLowThresholdPixels
+        uniforms.pointee.motionAccumulationHighThresholdPixels = motionAccumulationHighThresholdPixels
         frameIndex += 1
         
         // Save current camera for next frame

@@ -116,6 +116,10 @@ struct Uniforms {
   float accumulationWeight;
   int enableDenoiseGBuffer;
   int shadingMode;
+  int enableMotionAdaptiveAccumulation;
+  float motionAccumulationMinWeight;
+  float motionAccumulationLowThresholdPixels;
+  float motionAccumulationHighThresholdPixels;
 };
 
 typedef NS_ENUM(NSInteger, ShadingMode) {

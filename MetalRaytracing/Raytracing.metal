@@ -227,7 +227,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                              texture2d<float, access::read> prevTex [[ texture(TextureIndexAccumulation) ]],
                              texture2d<float, access::write> dstTex [[ texture(TextureIndexPreviousAccumulation) ]],
                              texture2d<float, access::write> depthTex [[ texture(TextureIndexDepth) ]],
-                             texture2d<float, access::write> motionTex [[ texture(TextureIndexMotion) ]],
+                             texture2d<float, access::read_write> motionTex [[ texture(TextureIndexMotion) ]],
                              texture2d<float, access::write> diffuseAlbedoTex [[ texture(TextureIndexDiffuseAlbedo) ]],
                              texture2d<float, access::write> specularAlbedoTex [[ texture(TextureIndexSpecularAlbedo) ]],
                              texture2d<float, access::write> normalTex [[ texture(TextureIndexNormal) ]],
@@ -243,10 +243,12 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
         unsigned int offset = randomTexture.read(tid).x;
         
         float3 totalColor = float3(0.0f);
+        float2 prevMotion = motionTex.read(tid).xy;
         
         // For temporal scaler: track first hit for depth and motion
         float primaryDepth = 0.0f;
         float2 motionVector = float2(0.0f);
+        bool hadPrimaryHit = false;
         
         float4 outDiffuseAlbedo = float4(0.0f);
         float4 outSpecularAlbedo = float4(0.0f);
@@ -334,6 +336,7 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 
                 // Motion vector in screen space
                 motionVector = screenPos - prevScreenPos;
+                hadPrimaryHit = true;
             }
             
             // Stop if the ray didn't hit anything and has bounced out of the scene.
@@ -747,6 +750,22 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
     if (uniforms.frameIndex > 0) {
         float3 prevColor = prevTex.read(tid).xyz;
         float historyWeight = clamp(uniforms.accumulationWeight, 0.0f, 0.95f);
+        if (uniforms.enableMotionAdaptiveAccumulation != 0) {
+            float2 motionForAccum = hadPrimaryHit ? motionVector : prevMotion;
+            float rightScale = max(length(uniforms.camera.right), 1e-5f);
+            float upScale = max(length(uniforms.camera.up), 1e-5f);
+            float2 motionPixels = float2(
+                motionForAccum.x * (float(uniforms.width) / (2.0f * rightScale)),
+                motionForAccum.y * (float(uniforms.height) / (2.0f * upScale))
+            );
+            float motionMag = length(motionPixels);
+            float low = max(uniforms.motionAccumulationLowThresholdPixels, 0.0f);
+            float high = max(uniforms.motionAccumulationHighThresholdPixels, low + 1e-3f);
+            float t = clamp((motionMag - low) / (high - low), 0.0f, 1.0f);
+            float minWeight = clamp(uniforms.motionAccumulationMinWeight, 0.0f, 0.95f);
+            minWeight = min(minWeight, historyWeight);
+            historyWeight = mix(historyWeight, minWeight, t);
+        }
         totalColor = mix(totalColor, prevColor, historyWeight);
     }
 
