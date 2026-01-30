@@ -408,6 +408,11 @@ class GameViewController: UIViewController {
     private var controlsContainer: UIView?
     private var controlsToggleBtn: UIButton?
     
+    // Motion Control Containers
+    private var motionMinContainer: UIView?
+    private var motionLowContainer: UIView?
+    private var motionHighContainer: UIView?
+    
 
     
     // Movement Control
@@ -612,6 +617,9 @@ class GameViewController: UIViewController {
         motionMinContainer.addArrangedSubview(motionMinLabel)
         motionMinContainer.addArrangedSubview(motionMinSlider)
         
+        self.motionMinContainer = motionMinContainer
+        motionMinContainer.isHidden = !(renderer?.useMotionAdaptiveAccumulation ?? true)
+        
         let motionLowContainer = UIStackView()
         motionLowContainer.axis = .vertical
         motionLowContainer.spacing = 2
@@ -634,6 +642,9 @@ class GameViewController: UIViewController {
         motionLowContainer.addArrangedSubview(motionLowLabel)
         motionLowContainer.addArrangedSubview(motionLowSlider)
         
+        self.motionLowContainer = motionLowContainer
+        motionLowContainer.isHidden = !(renderer?.useMotionAdaptiveAccumulation ?? true)
+        
         let motionHighContainer = UIStackView()
         motionHighContainer.axis = .vertical
         motionHighContainer.spacing = 2
@@ -655,6 +666,9 @@ class GameViewController: UIViewController {
         
         motionHighContainer.addArrangedSubview(motionHighLabel)
         motionHighContainer.addArrangedSubview(motionHighSlider)
+        
+        self.motionHighContainer = motionHighContainer
+        motionHighContainer.isHidden = !(renderer?.useMotionAdaptiveAccumulation ?? true)
         
         
         // Bounces control
@@ -957,6 +971,16 @@ class GameViewController: UIViewController {
     
     @objc private func motionAccumulationToggled(_ sender: UISwitch) {
         renderer?.useMotionAdaptiveAccumulation = sender.isOn
+        
+        UIView.animate(withDuration: 0.3) {
+            self.motionMinContainer?.isHidden = !sender.isOn
+            self.motionLowContainer?.isHidden = !sender.isOn
+            self.motionHighContainer?.isHidden = !sender.isOn
+            self.motionMinContainer?.alpha = sender.isOn ? 1 : 0
+            self.motionLowContainer?.alpha = sender.isOn ? 1 : 0
+            self.motionHighContainer?.alpha = sender.isOn ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
     }
     
     @objc private func motionAccumulationMinChanged(_ sender: UISlider) {
