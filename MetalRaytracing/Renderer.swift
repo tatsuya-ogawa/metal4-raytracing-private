@@ -1269,6 +1269,7 @@ class Renderer: NSObject {
         if canUseMTL4AccelerationStructures(device: device){
             refitMTL4AccelerationStructures(computeEncoder: computeEncoder)
         }else{
+            // TODO: BugFix
             refitLegacyAccelerationStructures(computeEncoder: computeEncoder)
         }
         computeEncoder.endEncoding()
@@ -1385,7 +1386,7 @@ extension Renderer: MTKViewDelegate {
         let height = renderHeight
         
         // Update Skinning and BLAS
-        if canUseMTL4AccelerationStructures(device: device){            
+        if canUseMTL4AccelerationStructures(device: device){
             updateSkinningAndBLAS(commandBuffer: commandBuffer)
         }
             
