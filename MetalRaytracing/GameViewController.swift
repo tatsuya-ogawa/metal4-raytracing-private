@@ -114,6 +114,31 @@ class GameViewController: NSViewController {
         accumulationSlider.isContinuous = true
         accumulationSlider.controlSize = .small
         accumulationSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+
+        // Motion-adaptive accumulation controls
+        let motionAccumCheckbox = NSButton(checkboxWithTitle: "Motion Accum", target: self, action: #selector(motionAccumulationToggled(_:)))
+        motionAccumCheckbox.state = (renderer?.useMotionAdaptiveAccumulation ?? true) ? .on : .off
+        
+        let motionMinLabel = NSTextField(labelWithString: "Motion Min Weight:")
+        motionMinLabel.font = NSFont.systemFont(ofSize: 12)
+        let motionMinSlider = NSSlider(value: Double(renderer?.motionAccumulationMinWeight ?? 0.1), minValue: 0.0, maxValue: 0.95, target: self, action: #selector(motionAccumulationMinChanged(_:)))
+        motionMinSlider.isContinuous = true
+        motionMinSlider.controlSize = .small
+        motionMinSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        
+        let motionLowLabel = NSTextField(labelWithString: "Motion Low (px):")
+        motionLowLabel.font = NSFont.systemFont(ofSize: 12)
+        let motionLowSlider = NSSlider(value: Double(renderer?.motionAccumulationLowThresholdPixels ?? 0.5), minValue: 0.0, maxValue: 10.0, target: self, action: #selector(motionAccumulationLowChanged(_:)))
+        motionLowSlider.isContinuous = true
+        motionLowSlider.controlSize = .small
+        motionLowSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        
+        let motionHighLabel = NSTextField(labelWithString: "Motion High (px):")
+        motionHighLabel.font = NSFont.systemFont(ofSize: 12)
+        let motionHighSlider = NSSlider(value: Double(renderer?.motionAccumulationHighThresholdPixels ?? 4.0), minValue: 0.0, maxValue: 10.0, target: self, action: #selector(motionAccumulationHighChanged(_:)))
+        motionHighSlider.isContinuous = true
+        motionHighSlider.controlSize = .small
+        motionHighSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
         
         
         // Bounces control
@@ -173,7 +198,7 @@ class GameViewController: NSViewController {
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
         
-        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, shadingLabel, shadingSegment, samplesLabel, samplesPopup, accumulationLabel, accumulationSlider, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
+        let stack = NSStackView(views: [title, popup, modeLabel, modeSegment, debugLabel, debugPopup, shadingLabel, shadingSegment, samplesLabel, samplesPopup, accumulationLabel, accumulationSlider, motionAccumCheckbox, motionMinLabel, motionMinSlider, motionLowLabel, motionLowSlider, motionHighLabel, motionHighSlider, bouncesLabel, bouncesPopup, lightLabel, lightSlider, upscalerLabel, upscalerSegment, scaleLabel, scalePopup, hint])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -296,6 +321,22 @@ class GameViewController: NSViewController {
     @objc private func accumulationChanged(_ sender: NSSlider) {
         guard let renderer = renderer else { return }
         renderer.accumulationWeight = sender.floatValue
+    }
+    
+    @objc private func motionAccumulationToggled(_ sender: NSButton) {
+        renderer?.useMotionAdaptiveAccumulation = (sender.state == .on)
+    }
+    
+    @objc private func motionAccumulationMinChanged(_ sender: NSSlider) {
+        renderer?.motionAccumulationMinWeight = sender.floatValue
+    }
+    
+    @objc private func motionAccumulationLowChanged(_ sender: NSSlider) {
+        renderer?.motionAccumulationLowThresholdPixels = sender.floatValue
+    }
+    
+    @objc private func motionAccumulationHighChanged(_ sender: NSSlider) {
+        renderer?.motionAccumulationHighThresholdPixels = sender.floatValue
     }
     
     
@@ -530,6 +571,90 @@ class GameViewController: UIViewController {
         
         accumulationContainer.addArrangedSubview(accumulationLabel)
         accumulationContainer.addArrangedSubview(accumulationSlider)
+
+        // Motion-adaptive accumulation (iOS)
+        let motionAccumContainer = UIStackView()
+        motionAccumContainer.axis = .horizontal
+        motionAccumContainer.spacing = 8
+        motionAccumContainer.alignment = .center
+        
+        let motionAccumLabel = UILabel()
+        motionAccumLabel.text = "Motion Accum"
+        motionAccumLabel.font = UIFont.systemFont(ofSize: 13)
+        motionAccumLabel.textColor = .label
+        
+        let motionAccumSwitch = UISwitch()
+        motionAccumSwitch.isOn = renderer?.useMotionAdaptiveAccumulation ?? true
+        motionAccumSwitch.addTarget(self, action: #selector(motionAccumulationToggled(_:)), for: .valueChanged)
+        
+        motionAccumContainer.addArrangedSubview(motionAccumLabel)
+        motionAccumContainer.addArrangedSubview(motionAccumSwitch)
+        
+        let motionMinContainer = UIStackView()
+        motionMinContainer.axis = .horizontal
+        motionMinContainer.spacing = 8
+        motionMinContainer.alignment = .center
+        
+        let motionMinLabel = UILabel()
+        let motionMinValue = renderer?.motionAccumulationMinWeight ?? 0.1
+        motionMinLabel.text = String(format: "Motion Min: %.2f", motionMinValue)
+        motionMinLabel.font = UIFont.systemFont(ofSize: 13)
+        motionMinLabel.textColor = .label
+        motionMinLabel.tag = 994
+        
+        let motionMinSlider = UISlider()
+        motionMinSlider.minimumValue = 0.0
+        motionMinSlider.maximumValue = 0.95
+        motionMinSlider.value = motionMinValue
+        motionMinSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        motionMinSlider.addTarget(self, action: #selector(motionAccumulationMinChanged(_:)), for: .valueChanged)
+        
+        motionMinContainer.addArrangedSubview(motionMinLabel)
+        motionMinContainer.addArrangedSubview(motionMinSlider)
+        
+        let motionLowContainer = UIStackView()
+        motionLowContainer.axis = .horizontal
+        motionLowContainer.spacing = 8
+        motionLowContainer.alignment = .center
+        
+        let motionLowLabel = UILabel()
+        let motionLowValue = renderer?.motionAccumulationLowThresholdPixels ?? 0.5
+        motionLowLabel.text = String(format: "Motion Low: %.2fpx", motionLowValue)
+        motionLowLabel.font = UIFont.systemFont(ofSize: 13)
+        motionLowLabel.textColor = .label
+        motionLowLabel.tag = 993
+        
+        let motionLowSlider = UISlider()
+        motionLowSlider.minimumValue = 0.0
+        motionLowSlider.maximumValue = 10.0
+        motionLowSlider.value = motionLowValue
+        motionLowSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        motionLowSlider.addTarget(self, action: #selector(motionAccumulationLowChanged(_:)), for: .valueChanged)
+        
+        motionLowContainer.addArrangedSubview(motionLowLabel)
+        motionLowContainer.addArrangedSubview(motionLowSlider)
+        
+        let motionHighContainer = UIStackView()
+        motionHighContainer.axis = .horizontal
+        motionHighContainer.spacing = 8
+        motionHighContainer.alignment = .center
+        
+        let motionHighLabel = UILabel()
+        let motionHighValue = renderer?.motionAccumulationHighThresholdPixels ?? 4.0
+        motionHighLabel.text = String(format: "Motion High: %.2fpx", motionHighValue)
+        motionHighLabel.font = UIFont.systemFont(ofSize: 13)
+        motionHighLabel.textColor = .label
+        motionHighLabel.tag = 992
+        
+        let motionHighSlider = UISlider()
+        motionHighSlider.minimumValue = 0.0
+        motionHighSlider.maximumValue = 10.0
+        motionHighSlider.value = motionHighValue
+        motionHighSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        motionHighSlider.addTarget(self, action: #selector(motionAccumulationHighChanged(_:)), for: .valueChanged)
+        
+        motionHighContainer.addArrangedSubview(motionHighLabel)
+        motionHighContainer.addArrangedSubview(motionHighSlider)
         
         
         // Bounces control
@@ -668,7 +793,7 @@ class GameViewController: UIViewController {
         shadingContainer.addArrangedSubview(shadingLabel)
         shadingContainer.addArrangedSubview(shadingSegment)
 
-        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, shadingContainer, samplesContainer, accumulationContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
+        let stack = UIStackView(arrangedSubviews: [title, button, modeContainer, debugContainer, shadingContainer, samplesContainer, accumulationContainer, motionAccumContainer, motionMinContainer, motionLowContainer, motionHighContainer, bouncesContainer, lightContainer, upscalerContainer, scaleContainer, hint])
         stack.axis = .vertical
         stack.spacing = 6
         stack.alignment = .leading
@@ -827,6 +952,34 @@ class GameViewController: UIViewController {
         if let container = sender.superview,
            let label = container.viewWithTag(995) as? UILabel {
             label.text = String(format: "Accum: %.2f", sender.value)
+        }
+    }
+    
+    @objc private func motionAccumulationToggled(_ sender: UISwitch) {
+        renderer?.useMotionAdaptiveAccumulation = sender.isOn
+    }
+    
+    @objc private func motionAccumulationMinChanged(_ sender: UISlider) {
+        renderer?.motionAccumulationMinWeight = sender.value
+        if let container = sender.superview,
+           let label = container.viewWithTag(994) as? UILabel {
+            label.text = String(format: "Motion Min: %.2f", sender.value)
+        }
+    }
+    
+    @objc private func motionAccumulationLowChanged(_ sender: UISlider) {
+        renderer?.motionAccumulationLowThresholdPixels = sender.value
+        if let container = sender.superview,
+           let label = container.viewWithTag(993) as? UILabel {
+            label.text = String(format: "Motion Low: %.2fpx", sender.value)
+        }
+    }
+    
+    @objc private func motionAccumulationHighChanged(_ sender: UISlider) {
+        renderer?.motionAccumulationHighThresholdPixels = sender.value
+        if let container = sender.superview,
+           let label = container.viewWithTag(992) as? UILabel {
+            label.text = String(format: "Motion High: %.2fpx", sender.value)
         }
     }
     
