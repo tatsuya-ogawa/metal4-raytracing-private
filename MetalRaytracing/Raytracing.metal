@@ -147,6 +147,17 @@ inline float3 alignHemisphereWithNormal(float3 sample, float3 normal) {
     return sample.x * right + sample.y * up + sample.z * forward;
 }
 
+// Samples the GGX distribution to generate a half-vector in local space
+inline float3 sampleGGX(float2 u, float roughness) {
+    float alpha = roughness * roughness;
+
+    float phi = 2.0f * M_PI_F * u.x;
+    float cosTheta = sqrt((1.0f - u.y) / (1.0f + (alpha * alpha - 1.0f) * u.y));
+    float sinTheta = sqrt(1.0f - cosTheta * cosTheta);
+
+    return float3(sinTheta * cos(phi), cosTheta, sinTheta * sin(phi));
+}
+
 inline float distributionGGX(float NdotH, float alpha) {
     float a2 = alpha * alpha;
     float denom = (NdotH * NdotH) * (a2 - 1.0f) + 1.0f;
@@ -651,22 +662,73 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
                 break;
             }
 
-            // Next choose a random direction to continue the path of the ray. This will
-            // cause light to bounce between surfaces. The sample could apply a fair bit of math
-            // to compute the fraction of light reflected by the current intersection point to the
-            // previous point from the next point. However, by choosing a random direction with
-            // probability proportional to the cosine (dot product) of the angle between the
-            // sample direction and surface normal, the math entirely cancels out except for
-            // multiplying by the surface color. This sampling strategy also reduces the amount
-            // of noise in the output image.
-            r = float2(halton(offset + frameOffset, 2 + step * 5 + 3),
-                       halton(offset + frameOffset, 2 + step * 5 + 4));
+            // Probability to choose Specular (GGX) over Diffuse (Cosine)
+            // Based on Fresnel approximation and Metallic
+            // Higher prob for metallic or grazing angles
+            float NdotV_sample = saturate(dot(shadingNormal, V));
+            float3 F_view = fresnelSchlick(NdotV_sample, F0);
+            float specularProb = max(F_view.x, max(F_view.y, F_view.z));
+            specularProb = mix(specularProb, 1.0f, metallic);
+            specularProb = clamp(specularProb, 0.1f, 0.9f); // Ensure we always sample both somewhat
 
-            float3 worldSpaceSampleDirection = sampleCosineWeightedHemisphere(r);
-            worldSpaceSampleDirection = alignHemisphereWithNormal(worldSpaceSampleDirection, shadingNormal);
+            float sampleTypeRandom = halton(offset + frameOffset, 2 + step * 6 + 3);
+            bool isSpecular = sampleTypeRandom < specularProb;
+
+            float2 r_bsdf = float2(halton(offset + frameOffset, 2 + step * 6 + 4),
+                                   halton(offset + frameOffset, 2 + step * 6 + 5));
+
+            float3 nextDirection;
+            float3 h; // Half vector
+
+            if (isSpecular) {
+                // GGX Importance Sampling
+                // Clamp roughness to prevent numerical instability for perfect mirrors
+                float safeRoughness = max(roughness, 0.04f);
+                float3 hLocal = sampleGGX(r_bsdf, safeRoughness);
+                h = alignHemisphereWithNormal(hLocal, shadingNormal);
+                nextDirection = reflect(-V, h);
+            } else {
+                // Cosine Weighted Hemisphere Sampling (Diffuse)
+                float3 dLocal = sampleCosineWeightedHemisphere(r_bsdf);
+                nextDirection = alignHemisphereWithNormal(dLocal, shadingNormal);
+                h = normalize(V + nextDirection);
+            }
+
+            // Check if the ray is going below the surface
+            float NdotL_next = saturate(dot(shadingNormal, nextDirection));
+            if (NdotL_next <= 0.0f) {
+                // Ray hit specific geometric configuration where it goes below surface
+                // Stop to avoid black NaN artifacts
+                break;
+            }
+
+            // Evaluate BSDF and PDF for the chosen direction
+            float NdotH_next = saturate(dot(shadingNormal, h));
+            float VdotH_next = saturate(dot(V, h));
+            
+            // Recalculate terms for the generated direction
+            float3 F_next = fresnelSchlick(VdotH_next, F0);
+            float D_next = distributionGGX(NdotH_next, alpha);
+            float G_next = geometrySmith(NdotV_sample, NdotL_next, (perceptualRoughness + 1.0f) * (perceptualRoughness + 1.0f) / 8.0f);
+
+            float3 specularBrdf = (D_next * G_next * F_next) / max(4.0f * NdotV_sample * NdotL_next, 1e-4f);
+            float3 diffuseBrdf = (1.0f - F_next) * (1.0f - metallic) * diffuseColor / M_PI_F;
+
+            // Calculate PDF
+            // PDF_Diffuse = N.L / Pi
+            float pdfDiffuse = NdotL_next / M_PI_F;
+            // PDF_Specular = D * N.H / (4 * V.H)
+            float pdfSpecular = D_next * NdotH_next / max(4.0f * VdotH_next, 1e-4f);
+
+            // Combined PDF (MIS weight)
+            float combinedPdf = (1.0f - specularProb) * pdfDiffuse + specularProb * pdfSpecular;
+
+            // Throughput update: (BSDF * N.L) / PDF
+            float3 totalBrdf = diffuseBrdf + specularBrdf;
+            color *= totalBrdf * NdotL_next / max(combinedPdf, 1e-5f);
 
             ray.origin = worldSpaceIntersectionPoint + worldSpaceSurfaceNormal * 1e-3f;
-            ray.direction = worldSpaceSampleDirection;
+            ray.direction = nextDirection;
             
             step++;
             bounce++;
