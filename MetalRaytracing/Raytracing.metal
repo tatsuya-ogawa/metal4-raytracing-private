@@ -450,6 +450,17 @@ kernel void raytracingKernel(uint2 tid [[thread_position_in_grid]],
 #endif
                 } else if (uniforms.debugTextureMode == DebugTextureModeEmission) {
                     debugColor = emission;
+                } else if (uniforms.debugTextureMode == DebugTextureModeMotion) {
+                    float2 motionForViz = hadPrimaryHit ? motionVector : prevMotion;
+                    float rightScale = max(length(uniforms.camera.right), 1e-5f);
+                    float upScale = max(length(uniforms.camera.up), 1e-5f);
+                    float2 motionPixels = float2(
+                        motionForViz.x * (float(uniforms.width) / (2.0f * rightScale)),
+                        motionForViz.y * (float(uniforms.height) / (2.0f * upScale))
+                    );
+                    float2 scaled = clamp(motionPixels * 0.05f, -1.0f, 1.0f);
+                    float mag = clamp(length(motionPixels) * 0.1f, 0.0f, 1.0f);
+                    debugColor = float3(scaled.x * 0.5f + 0.5f, scaled.y * 0.5f + 0.5f, mag);
                 }
                 accumulatedColor = debugColor;
                 break; // Exit bounce loop for debug view

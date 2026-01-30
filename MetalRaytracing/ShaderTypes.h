@@ -155,7 +155,8 @@ typedef NS_ENUM(NSInteger, DebugTextureMode) {
   DebugTextureModeRoughness = 3,
   DebugTextureModeMetallic = 4,
   DebugTextureModeAO = 5,
-  DebugTextureModeEmission = 6
+  DebugTextureModeEmission = 6,
+  DebugTextureModeMotion = 7
 };
 
 #endif /* ShaderTypes_h */
