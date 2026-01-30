@@ -11,10 +11,7 @@ import MetalKit
 import MetalFX
 import QuartzCore
 import simd
-enum ShadingMode: Int {
-    case pbr = 0
-    case legacy = 1
-}
+
 class Renderer: NSObject {
     
     let device: MTLDevice
@@ -154,12 +151,6 @@ class Renderer: NSObject {
     }
     
     var debugTextureMode: Int32 = 0 {
-        didSet {
-            frameIndex = 0
-        }
-    }
-
-    var shadingMode: ShadingMode = .pbr {
         didSet {
             frameIndex = 0
         }
@@ -675,7 +666,6 @@ class Renderer: NSObject {
         uniforms.pointee.debugTextureMode = debugTextureMode
         uniforms.pointee.accumulationWeight = accumulationWeight
         uniforms.pointee.enableDenoiseGBuffer = useTemporalDenoiser ? 1 : 0
-        uniforms.pointee.shadingMode = Int32(shadingMode.rawValue)
         frameIndex += 1
         
         // Save current camera for next frame
@@ -2146,4 +2136,3 @@ extension MTL4UpScaleRenderer: FramePresenter {
         self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, diffuseAlbedoTexture: diffuseAlbedoTexture, specularAlbedoTexture: specularAlbedoTexture, normalTexture: normalTexture, roughnessTexture: roughnessTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
 }
-
