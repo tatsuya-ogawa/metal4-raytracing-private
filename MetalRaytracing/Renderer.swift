@@ -294,7 +294,7 @@ class Renderer: NSObject {
     }
     
     func createBuffers() {
-        uniformBuffer = device.makeBuffer(length: MemoryLayout<Uniforms>.stride * maxFramesInFlight, options: .storageModeShared)!
+        uniformBuffer = device.makeBuffer(length: MemoryLayout<Uniforms>.stride * maxFramesInFlight, options: CommonStorageMode.options)!
         uniformBuffer.label = "Uniform Buffer"
         
         self.resourceStride = 0
@@ -351,7 +351,7 @@ class Renderer: NSObject {
                     }
                     let safeJointCount = max(1, jointCount)
                     let jointLength = safeJointCount * MemoryLayout<matrix_float4x4>.stride
-                    let jointBuffer = device.makeBuffer(length: jointLength, options: .storageModeShared)!
+                    let jointBuffer = device.makeBuffer(length: jointLength, options: CommonStorageMode.options)!
                     jointBuffer.label = "Joint Matrices - model\(i)"
                     let jointPointer = jointBuffer.contents().bindMemory(to: matrix_float4x4.self, capacity: safeJointCount)
                     for j in 0..<safeJointCount {
@@ -374,7 +374,7 @@ class Renderer: NSObject {
                     var vertexCountU32 = UInt32(vertexCount)
                     let uniformBuffer = device.makeBuffer(bytes: &vertexCountU32,
                                                           length: MemoryLayout<UInt32>.stride,
-                                                          options: .storageModeShared)!
+                                                          options: CommonStorageMode.options)!
                     uniformBuffer.label = "Skinning Uniforms - model\(i)"
                     
 #if os(macOS)

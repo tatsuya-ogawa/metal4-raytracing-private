@@ -244,7 +244,7 @@ class Submesh {
         
         if mtkSubmesh.indexType == .uint16 {
             let indexLength = indexCount * MemoryLayout<UInt32>.stride
-            guard let newIndexBuffer = device.makeBuffer(length: indexLength, options: .storageModeShared) else {
+            guard let newIndexBuffer = device.makeBuffer(length: indexLength, options: CommonStorageMode.options) else {
                 fatalError("Failed to allocate 32-bit index buffer")
             }
             newIndexBuffer.label = "\(modelName) Indices (Converted 32-bit)"

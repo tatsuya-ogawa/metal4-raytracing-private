@@ -109,7 +109,7 @@ extension MTL4CommandQueue {
         let scratchBufferSize = descriptorsAndSizes.map(\.1.buildScratchBufferSize).max()!
         guard
             let scratchBuffer = device.makeBuffer(length: scratchBufferSize, options: .storageModePrivate),
-            let compactedSizesBuffer = device.makeBuffer(length: MemoryLayout<UInt64>.stride * descriptors.count, options: .storageModeShared)
+            let compactedSizesBuffer = device.makeBuffer(length: MemoryLayout<UInt64>.stride * descriptors.count, options: CommonStorageMode.options)
         else { return [] }
         scratchBuffer.label = "Scratch Buffer"
         compactedSizesBuffer.label = "Compacted Sizes Buffer"
