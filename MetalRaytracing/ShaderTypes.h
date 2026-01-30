@@ -59,7 +59,11 @@ typedef NS_ENUM(NSInteger, TextureIndex) {
   TextureIndexPreviousAccumulation = 1,
   TextureIndexRandom = 2,
   TextureIndexDepth = 3,
-  TextureIndexMotion = 4
+  TextureIndexMotion = 4,
+  TextureIndexDiffuseAlbedo = 5,
+  TextureIndexSpecularAlbedo = 6,
+  TextureIndexNormal = 7,
+  TextureIndexRoughness = 8
 };
 
 typedef NS_ENUM(NSInteger, VertexAttribute) {

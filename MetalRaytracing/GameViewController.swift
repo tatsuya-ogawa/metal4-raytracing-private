@@ -92,7 +92,7 @@ class GameViewController: NSViewController {
         let upscalerLabel = NSTextField(labelWithString: "Upscaler:")
         upscalerLabel.font = NSFont.systemFont(ofSize: 12)
         
-        let upscalerSegment = NSSegmentedControl(labels: ["OFF", "Spatial", "Temporal"], trackingMode: .selectOne, target: self, action: #selector(upscalerChanged(_:)))
+        let upscalerSegment = NSSegmentedControl(labels: ["OFF", "Spatial", "Temporal", "Denoise"], trackingMode: .selectOne, target: self, action: #selector(upscalerChanged(_:)))
         upscalerSegment.selectedSegment = 1 // Default Spatial
         upscalerControl = upscalerSegment
         
@@ -199,12 +199,19 @@ class GameViewController: NSViewController {
         case 0:
             renderer.isMetalFXEnabled = false
             renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = false
         case 1:
             renderer.isMetalFXEnabled = true
             renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = false
         case 2:
             renderer.isMetalFXEnabled = true
             renderer.useTemporalScaler = true
+            renderer.useTemporalDenoiser = false
+        case 3:
+            renderer.isMetalFXEnabled = true
+            renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = true
         default:
             break
         }
@@ -455,7 +462,7 @@ class GameViewController: UIViewController {
         upscalerLabel.font = UIFont.systemFont(ofSize: 13)
         upscalerLabel.textColor = .label
         
-        let upscalerSegment = UISegmentedControl(items: ["OFF", "Spatial", "Temporal"])
+        let upscalerSegment = UISegmentedControl(items: ["OFF", "Spatial", "Temporal", "Denoise"])
         upscalerSegment.selectedSegmentIndex = 1 // Default Spatial
         upscalerSegment.addTarget(self, action: #selector(upscalerChanged(_:)), for: .valueChanged)
         self.upscalerControl = upscalerSegment
@@ -693,12 +700,19 @@ class GameViewController: UIViewController {
         case 0:
             renderer.isMetalFXEnabled = false
             renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = false
         case 1:
             renderer.isMetalFXEnabled = true
             renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = false
         case 2:
             renderer.isMetalFXEnabled = true
             renderer.useTemporalScaler = true
+            renderer.useTemporalDenoiser = false
+        case 3:
+            renderer.isMetalFXEnabled = true
+            renderer.useTemporalScaler = false
+            renderer.useTemporalDenoiser = true
         default:
             break
         }

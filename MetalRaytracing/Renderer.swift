@@ -76,6 +76,10 @@ class Renderer: NSObject {
     }
     private var depthTexture: MTLTexture?
     private var motionTexture: MTLTexture?
+    private var diffuseAlbedoTexture: MTLTexture?
+    private var specularAlbedoTexture: MTLTexture?
+    private var normalTexture: MTLTexture?
+    private var roughnessTexture: MTLTexture?
     private var metal4Compiler: MTL4Compiler?
     
     var framePresenter: FramePresenter!
@@ -86,6 +90,19 @@ class Renderer: NSObject {
             if oldValue != useTemporalScaler {
                 frameIndex = 0
                 framePresenter.useTemporalScaler = useTemporalScaler
+                
+                if lastDrawableSize.width > 0 && lastDrawableSize.height > 0 {
+                    createTextures(outputSize: lastDrawableSize)
+                }
+            }
+        }
+    }
+
+    var useTemporalDenoiser: Bool = false {
+        didSet {
+            if oldValue != useTemporalDenoiser {
+                frameIndex = 0
+                framePresenter.useTemporalDenoiser = useTemporalDenoiser
                 
                 if lastDrawableSize.width > 0 && lastDrawableSize.height > 0 {
                     createTextures(outputSize: lastDrawableSize)
@@ -193,7 +210,7 @@ class Renderer: NSObject {
         
         let computeTableDesc = MTL4ArgumentTableDescriptor()
         computeTableDesc.maxBufferBindCount = 10
-        computeTableDesc.maxTextureBindCount = 5
+        computeTableDesc.maxTextureBindCount = 12
         self.computeTable = try! device.makeArgumentTable(descriptor: computeTableDesc)
         
         let renderTableDesc = MTL4ArgumentTableDescriptor()
@@ -227,6 +244,9 @@ class Renderer: NSObject {
         }else{
             self.framePresenter = LegacyFramePresenter(renderer: LecacyUpScaleRenderer(device: device, library: library, commandQueue: legacyCommandQueue, endFrameEvent: endFrameEvent)!, commandQueue: self.commandQueue)
         }
+        self.framePresenter.useTemporalScaler = useTemporalScaler
+        self.framePresenter.useTemporalDenoiser = useTemporalDenoiser
+        self.framePresenter.isMetalFXEnabled = isMetalFXEnabled
         
         // Set player model index if needed, e.g. find "Dragon" or just 0
         //        if !scene.models.isEmpty {
@@ -745,6 +765,46 @@ class Renderer: NSObject {
         motionDescriptor.usage = [.shaderRead, .shaderWrite]
         motionTexture = device.makeTexture(descriptor: motionDescriptor)
         motionTexture?.label = "Motion Texture"
+
+        let diffuseDescriptor = MTLTextureDescriptor()
+        diffuseDescriptor.pixelFormat = .rgba16Float
+        diffuseDescriptor.textureType = .type2D
+        diffuseDescriptor.width = inputWidth
+        diffuseDescriptor.height = inputHeight
+        diffuseDescriptor.storageMode = .private
+        diffuseDescriptor.usage = [.shaderRead, .shaderWrite]
+        diffuseAlbedoTexture = device.makeTexture(descriptor: diffuseDescriptor)
+        diffuseAlbedoTexture?.label = "Diffuse Albedo Texture"
+
+        let specularDescriptor = MTLTextureDescriptor()
+        specularDescriptor.pixelFormat = .rgba16Float
+        specularDescriptor.textureType = .type2D
+        specularDescriptor.width = inputWidth
+        specularDescriptor.height = inputHeight
+        specularDescriptor.storageMode = .private
+        specularDescriptor.usage = [.shaderRead, .shaderWrite]
+        specularAlbedoTexture = device.makeTexture(descriptor: specularDescriptor)
+        specularAlbedoTexture?.label = "Specular Albedo Texture"
+
+        let normalDescriptor = MTLTextureDescriptor()
+        normalDescriptor.pixelFormat = .rgba16Float
+        normalDescriptor.textureType = .type2D
+        normalDescriptor.width = inputWidth
+        normalDescriptor.height = inputHeight
+        normalDescriptor.storageMode = .private
+        normalDescriptor.usage = [.shaderRead, .shaderWrite]
+        normalTexture = device.makeTexture(descriptor: normalDescriptor)
+        normalTexture?.label = "Normal Texture"
+
+        let roughnessDescriptor = MTLTextureDescriptor()
+        roughnessDescriptor.pixelFormat = .r16Float
+        roughnessDescriptor.textureType = .type2D
+        roughnessDescriptor.width = inputWidth
+        roughnessDescriptor.height = inputHeight
+        roughnessDescriptor.storageMode = .private
+        roughnessDescriptor.usage = [.shaderRead, .shaderWrite]
+        roughnessTexture = device.makeTexture(descriptor: roughnessDescriptor)
+        roughnessTexture?.label = "Roughness Texture"
         
         lastDrawableSize = outputSize
         framePresenter.createTextures(outputSize: outputSize, colorFormat: colorFormat, renderSize: inputSize, accumulationTargets: accumulationTargets)
@@ -773,6 +833,18 @@ class Renderer: NSObject {
         }
         if let motionTexture {
             allocations.append(motionTexture)
+        }
+        if let diffuseAlbedoTexture {
+            allocations.append(diffuseAlbedoTexture)
+        }
+        if let specularAlbedoTexture {
+            allocations.append(specularAlbedoTexture)
+        }
+        if let normalTexture {
+            allocations.append(normalTexture)
+        }
+        if let roughnessTexture {
+            allocations.append(roughnessTexture)
         }
         for texture in accumulationTargets {
             allocations.append(texture)
@@ -1427,6 +1499,18 @@ extension Renderer: MTKViewDelegate {
         if let motionTexture = motionTexture {
             computeTable.setTexture(motionTexture.gpuResourceID, index: TextureIndex.motion.rawValue)
         }
+        if let diffuseAlbedoTexture = diffuseAlbedoTexture {
+            computeTable.setTexture(diffuseAlbedoTexture.gpuResourceID, index: TextureIndex.diffuseAlbedo.rawValue)
+        }
+        if let specularAlbedoTexture = specularAlbedoTexture {
+            computeTable.setTexture(specularAlbedoTexture.gpuResourceID, index: TextureIndex.specularAlbedo.rawValue)
+        }
+        if let normalTexture = normalTexture {
+            computeTable.setTexture(normalTexture.gpuResourceID, index: TextureIndex.normal.rawValue)
+        }
+        if let roughnessTexture = roughnessTexture {
+            computeTable.setTexture(roughnessTexture.gpuResourceID, index: TextureIndex.roughness.rawValue)
+        }
         
         computeEncoder.setArgumentTable(computeTable)
         computeEncoder.dispatchThreadgroups(threadgroupsPerGrid: threadGroups, threadsPerThreadgroup: threadsPerGroup)
@@ -1440,7 +1524,7 @@ extension Renderer: MTKViewDelegate {
             commandBuffer.useResidencySet(residencySet)
         }
         
-        framePresenter.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer)
+        framePresenter.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, diffuseAlbedoTexture: diffuseAlbedoTexture, specularAlbedoTexture: specularAlbedoTexture, normalTexture: normalTexture, roughnessTexture: roughnessTexture, drawable: drawable, commandBuffer: commandBuffer)
         
         gpuFrameIndex += 1
     }
@@ -1462,8 +1546,11 @@ class LecacyUpScaleRenderer {
     
     var legacySpatialScaler: MTLFXSpatialScaler?
     var temporalScaler: MTLFXTemporalScaler?
+    @available(macOS 26.0, iOS 18.0, *)
+    var temporalDenoisedScaler: MTLFXTemporalDenoisedScaler?
     var upscaledTexture: MTLTexture?
     var useTemporalScaler: Bool = false
+    var useTemporalDenoiser: Bool = false
     var isMetalFXEnabled: Bool = true
     
     init?(device: MTLDevice, library: MTLLibrary, commandQueue: MTLCommandQueue ,endFrameEvent: MTLSharedEvent) {
@@ -1521,6 +1608,32 @@ class LecacyUpScaleRenderer {
         descriptor.isInputContentPropertiesEnabled = false
         return descriptor.makeTemporalScaler(device: device)
     }
+
+    private func makeTemporalDenoisedScaler(inputWidth: Int,
+                                            inputHeight: Int,
+                                            outputWidth: Int,
+                                            outputHeight: Int,
+                                            colorFormat: MTLPixelFormat) -> MTLFXTemporalDenoisedScaler? {
+        if #available(macOS 26.0, iOS 18.0, *) {
+            guard MTLFXTemporalDenoisedScalerDescriptor.supportsDevice(device) else { return nil }
+            let descriptor = MTLFXTemporalDenoisedScalerDescriptor()
+            descriptor.colorTextureFormat = colorFormat
+            descriptor.depthTextureFormat = .r32Float
+            descriptor.motionTextureFormat = .rg16Float
+            descriptor.diffuseAlbedoTextureFormat = .rgba16Float
+            descriptor.specularAlbedoTextureFormat = .rgba16Float
+            descriptor.normalTextureFormat = .rgba16Float
+            descriptor.roughnessTextureFormat = .r16Float
+            descriptor.outputTextureFormat = colorFormat
+            descriptor.inputWidth = inputWidth
+            descriptor.inputHeight = inputHeight
+            descriptor.outputWidth = outputWidth
+            descriptor.outputHeight = outputHeight
+            descriptor.isAutoExposureEnabled = false
+            return descriptor.makeTemporalDenoisedScaler(device: device)
+        }
+        return nil
+    }
     
     func createTextures(outputSize: CGSize, colorFormat: MTLPixelFormat, renderSize: CGSize, accumulationTargets: [MTLTexture]) {
         let outputWidth = Int(outputSize.width)
@@ -1532,23 +1645,28 @@ class LecacyUpScaleRenderer {
             return
         }
         
-        let wantsUpscale = (inputWidth != outputWidth || inputHeight != outputHeight) && isMetalFXEnabled
+        let wantsScaler = isMetalFXEnabled && (useTemporalDenoiser || inputWidth != outputWidth || inputHeight != outputHeight)
         var spatialScaler: MTLFXSpatialScaler?
         var tempScaler: MTLFXTemporalScaler?
+        var tempDenoiser: MTLFXTemporalDenoisedScaler?
         let finalColorFormat = colorFormat  // Use the provided colorFormat directly
         
-        if wantsUpscale {
-            // Try temporal scaler first if enabled
-            if useTemporalScaler {
+        if wantsScaler {
+            if useTemporalDenoiser {
+                tempDenoiser = makeTemporalDenoisedScaler(inputWidth: inputWidth,
+                                                          inputHeight: inputHeight,
+                                                          outputWidth: outputWidth,
+                                                          outputHeight: outputHeight,
+                                                          colorFormat: finalColorFormat)
+            }
+            if tempDenoiser == nil && useTemporalScaler {
                 tempScaler = makeTemporalScaler(inputWidth: inputWidth,
                                                 inputHeight: inputHeight,
                                                 outputWidth: outputWidth,
                                                 outputHeight: outputHeight,
                                                 colorFormat: finalColorFormat)
             }
-            
-            // Fallback to spatial scaler if temporal is not available
-            if tempScaler == nil {
+            if tempDenoiser == nil && tempScaler == nil {
                 spatialScaler = makeLegacySpatialScaler(inputWidth: inputWidth,
                                                         inputHeight: inputHeight,
                                                         outputWidth: outputWidth,
@@ -1559,13 +1677,17 @@ class LecacyUpScaleRenderer {
         
         legacySpatialScaler = spatialScaler
         temporalScaler = tempScaler
+        temporalDenoisedScaler = tempDenoiser
         
-        if wantsUpscale && (spatialScaler != nil || tempScaler != nil) {
+        if wantsScaler && (spatialScaler != nil || tempScaler != nil || tempDenoiser != nil) {
             var outputUsage: MTLTextureUsage = [.shaderRead]
             if let scaler = legacySpatialScaler {
                 outputUsage.formUnion(scaler.outputTextureUsage)
             }
             if let scaler = temporalScaler {
+                outputUsage.formUnion(scaler.outputTextureUsage)
+            }
+            if let scaler = temporalDenoisedScaler {
                 outputUsage.formUnion(scaler.outputTextureUsage)
             }
             
@@ -1583,13 +1705,33 @@ class LecacyUpScaleRenderer {
         }
     }
     
-    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, drawable: CAMetalDrawable) {
+    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, diffuseAlbedoTexture: MTLTexture?, specularAlbedoTexture: MTLTexture?, normalTexture: MTLTexture?, roughnessTexture: MTLTexture?, drawable: CAMetalDrawable) {
         guard let legacyCommandBuffer = legacyCommandQueue.makeCommandBuffer() else {
             return
         }
         legacyCommandBuffer.encodeWaitForEvent(computeEvent, value: gpuFrameIndex)
         
-        if let temporalScaler = temporalScaler,
+        if let temporalDenoisedScaler = temporalDenoisedScaler,
+           let upscaledTexture = upscaledTexture,
+           let depthTexture = depthTexture,
+           let motionTexture = motionTexture,
+           let diffuseAlbedoTexture = diffuseAlbedoTexture,
+           let specularAlbedoTexture = specularAlbedoTexture,
+           let normalTexture = normalTexture,
+           let roughnessTexture = roughnessTexture,
+           !accumulationTargets.isEmpty {
+            temporalDenoisedScaler.colorTexture = accumulationTargets[0]
+            temporalDenoisedScaler.depthTexture = depthTexture
+            temporalDenoisedScaler.motionTexture = motionTexture
+            temporalDenoisedScaler.diffuseAlbedoTexture = diffuseAlbedoTexture
+            temporalDenoisedScaler.specularAlbedoTexture = specularAlbedoTexture
+            temporalDenoisedScaler.normalTexture = normalTexture
+            temporalDenoisedScaler.roughnessTexture = roughnessTexture
+            temporalDenoisedScaler.outputTexture = upscaledTexture
+//            temporalDenoisedScaler.inputContentWidth = accumulationTargets[0].width
+//            temporalDenoisedScaler.inputContentHeight = accumulationTargets[0].height
+            temporalDenoisedScaler.encode(commandBuffer: legacyCommandBuffer)
+        } else if let temporalScaler = temporalScaler,
            let upscaledTexture = upscaledTexture,
            let depthTexture = depthTexture,
            let motionTexture = motionTexture,
@@ -1647,8 +1789,11 @@ class MTL4UpScaleRenderer {
     
     var spatialScaler: MTL4FXSpatialScaler?
     var temporalScaler: MTL4FXTemporalScaler?
+    @available(macOS 26.0, iOS 18.0, *)
+    var temporalDenoisedScaler: MTL4FXTemporalDenoisedScaler?
     var upscaledTexture: MTLTexture?
     var useTemporalScaler: Bool = false
+    var useTemporalDenoiser: Bool = false
     var isMetalFXEnabled: Bool = true
     let metal4Compiler: MTL4Compiler
     init?(device: MTLDevice, library: MTLLibrary, endFrameEvent: MTLSharedEvent, commandQueue: MTL4CommandQueue, metal4Compiler: MTL4Compiler) {
@@ -1725,6 +1870,32 @@ class MTL4UpScaleRenderer {
         descriptor.isInputContentPropertiesEnabled = false
         return descriptor.makeTemporalScaler(device: device, compiler: metal4Compiler)
     }
+
+    private func makeTemporalDenoisedScaler(inputWidth: Int,
+                                            inputHeight: Int,
+                                            outputWidth: Int,
+                                            outputHeight: Int,
+                                            colorFormat: MTLPixelFormat) -> MTL4FXTemporalDenoisedScaler? {
+        if #available(macOS 26.0, iOS 18.0, *) {
+            guard MTLFXTemporalDenoisedScalerDescriptor.supportsDevice(device) else { return nil }
+            let descriptor = MTLFXTemporalDenoisedScalerDescriptor()
+            descriptor.colorTextureFormat = colorFormat
+            descriptor.depthTextureFormat = .r32Float
+            descriptor.motionTextureFormat = .rg16Float
+            descriptor.diffuseAlbedoTextureFormat = .rgba16Float
+            descriptor.specularAlbedoTextureFormat = .rgba16Float
+            descriptor.normalTextureFormat = .rgba16Float
+            descriptor.roughnessTextureFormat = .r16Float
+            descriptor.outputTextureFormat = colorFormat
+            descriptor.inputWidth = inputWidth
+            descriptor.inputHeight = inputHeight
+            descriptor.outputWidth = outputWidth
+            descriptor.outputHeight = outputHeight
+            descriptor.isAutoExposureEnabled = false
+            return descriptor.makeTemporalDenoisedScaler(device: device, compiler: metal4Compiler)
+        }
+        return nil
+    }
     
     func createTextures(outputSize: CGSize, colorFormat: MTLPixelFormat, renderSize: CGSize, accumulationTargets: [MTLTexture]) {
         let outputWidth = Int(outputSize.width)
@@ -1736,23 +1907,28 @@ class MTL4UpScaleRenderer {
             return
         }
         
-        let wantsUpscale = (inputWidth != outputWidth || inputHeight != outputHeight) && isMetalFXEnabled
+        let wantsScaler = isMetalFXEnabled && (useTemporalDenoiser || inputWidth != outputWidth || inputHeight != outputHeight)
         var spaScaler: MTL4FXSpatialScaler?
         var tempScaler: MTL4FXTemporalScaler?
+        var tempDenoiser: MTL4FXTemporalDenoisedScaler?
         let finalColorFormat = colorFormat  // Use the provided colorFormat directly
         
-        if wantsUpscale {
-            // Try temporal scaler first if enabled
-            if useTemporalScaler {
+        if wantsScaler {
+            if useTemporalDenoiser {
+                tempDenoiser = makeTemporalDenoisedScaler(inputWidth: inputWidth,
+                                                          inputHeight: inputHeight,
+                                                          outputWidth: outputWidth,
+                                                          outputHeight: outputHeight,
+                                                          colorFormat: finalColorFormat)
+            }
+            if tempDenoiser == nil && useTemporalScaler {
                 tempScaler = makeTemporalScaler(inputWidth: inputWidth,
                                                 inputHeight: inputHeight,
                                                 outputWidth: outputWidth,
                                                 outputHeight: outputHeight,
                                                 colorFormat: finalColorFormat)
             }
-            
-            // Fallback to spatial scaler if temporal is not available
-            if tempScaler == nil {
+            if tempDenoiser == nil && tempScaler == nil {
                 spaScaler = makeSpatialScaler(inputWidth: inputWidth,
                                               inputHeight: inputHeight,
                                               outputWidth: outputWidth,
@@ -1763,13 +1939,17 @@ class MTL4UpScaleRenderer {
         
         spatialScaler = spaScaler
         temporalScaler = tempScaler
+        temporalDenoisedScaler = tempDenoiser
         
-        if wantsUpscale && (spatialScaler != nil || tempScaler != nil) {
+        if wantsScaler && (spatialScaler != nil || tempScaler != nil || tempDenoiser != nil) {
             var outputUsage: MTLTextureUsage = [.shaderRead,.renderTarget,.shaderWrite]
             if let scaler = spatialScaler {
                 outputUsage.formUnion(scaler.outputTextureUsage)
             }
             if let scaler = temporalScaler {
+                outputUsage.formUnion(scaler.outputTextureUsage)
+            }
+            if let scaler = temporalDenoisedScaler {
                 outputUsage.formUnion(scaler.outputTextureUsage)
             }
             
@@ -1787,7 +1967,7 @@ class MTL4UpScaleRenderer {
         }
     }
     
-    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, drawable: CAMetalDrawable, commandBuffer passedCommandBuffer: MTL4CommandBuffer? = nil) {
+    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, diffuseAlbedoTexture: MTLTexture?, specularAlbedoTexture: MTLTexture?, normalTexture: MTLTexture?, roughnessTexture: MTLTexture?, drawable: CAMetalDrawable, commandBuffer passedCommandBuffer: MTL4CommandBuffer? = nil) {
         let commandBuffer: MTL4CommandBuffer
         if let passedCommandBuffer {
             commandBuffer = passedCommandBuffer
@@ -1798,7 +1978,28 @@ class MTL4UpScaleRenderer {
             commandBuffer = self.commandBuffer
         }
         
-        if let temporalScaler = temporalScaler,
+        if let temporalDenoisedScaler = temporalDenoisedScaler,
+           let upscaledTexture = upscaledTexture,
+           let depthTexture = depthTexture,
+           let motionTexture = motionTexture,
+           let diffuseAlbedoTexture = diffuseAlbedoTexture,
+           let specularAlbedoTexture = specularAlbedoTexture,
+           let normalTexture = normalTexture,
+           let roughnessTexture = roughnessTexture,
+           !accumulationTargets.isEmpty {
+            temporalDenoisedScaler.colorTexture = accumulationTargets[0]
+            temporalDenoisedScaler.depthTexture = depthTexture
+            temporalDenoisedScaler.motionTexture = motionTexture
+            temporalDenoisedScaler.diffuseAlbedoTexture = diffuseAlbedoTexture
+            temporalDenoisedScaler.specularAlbedoTexture = specularAlbedoTexture
+            temporalDenoisedScaler.normalTexture = normalTexture
+            temporalDenoisedScaler.roughnessTexture = roughnessTexture
+            temporalDenoisedScaler.outputTexture = upscaledTexture
+//            temporalDenoisedScaler.inputContentWidth = accumulationTargets[0].width
+//            temporalDenoisedScaler.inputContentHeight = accumulationTargets[0].height
+            temporalDenoisedScaler.fence = device.makeFence()
+            temporalDenoisedScaler.encode(commandBuffer: commandBuffer)
+        } else if let temporalScaler = temporalScaler,
            let upscaledTexture = upscaledTexture,
            let depthTexture = depthTexture,
            let motionTexture = motionTexture,
@@ -1860,6 +2061,7 @@ class MTL4UpScaleRenderer {
 
 protocol FramePresenter {
     var useTemporalScaler: Bool { get set }
+    var useTemporalDenoiser: Bool { get set }
     var isMetalFXEnabled: Bool { get set }
     
     func createTextures(outputSize: CGSize, colorFormat: MTLPixelFormat, renderSize: CGSize, accumulationTargets: [MTLTexture])
@@ -1870,6 +2072,10 @@ protocol FramePresenter {
               accumulationTargets: [MTLTexture],
               depthTexture: MTLTexture?,
               motionTexture: MTLTexture?,
+              diffuseAlbedoTexture: MTLTexture?,
+              specularAlbedoTexture: MTLTexture?,
+              normalTexture: MTLTexture?,
+              roughnessTexture: MTLTexture?,
               drawable: CAMetalDrawable,
               commandBuffer: MTL4CommandBuffer)
 }
@@ -1881,6 +2087,11 @@ class LegacyFramePresenter: FramePresenter {
     var useTemporalScaler: Bool {
         get { renderer.useTemporalScaler }
         set { renderer.useTemporalScaler = newValue }
+    }
+    
+    var useTemporalDenoiser: Bool {
+        get { renderer.useTemporalDenoiser }
+        set { renderer.useTemporalDenoiser = newValue }
     }
     
     var isMetalFXEnabled: Bool {
@@ -1903,6 +2114,10 @@ class LegacyFramePresenter: FramePresenter {
               accumulationTargets: [MTLTexture],
               depthTexture: MTLTexture?,
               motionTexture: MTLTexture?,
+              diffuseAlbedoTexture: MTLTexture?,
+              specularAlbedoTexture: MTLTexture?,
+              normalTexture: MTLTexture?,
+              roughnessTexture: MTLTexture?,
               drawable: CAMetalDrawable,
               commandBuffer: MTL4CommandBuffer) {
         
@@ -1911,12 +2126,12 @@ class LegacyFramePresenter: FramePresenter {
         commandQueue.commit([commandBuffer])
         commandQueue.signalEvent(computeEvent, value: gpuFrameIndex)
         
-        renderer.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable)
+        renderer.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, diffuseAlbedoTexture: diffuseAlbedoTexture, specularAlbedoTexture: specularAlbedoTexture, normalTexture: normalTexture, roughnessTexture: roughnessTexture, drawable: drawable)
     }
 }
 
 extension MTL4UpScaleRenderer: FramePresenter {
-    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, drawable: CAMetalDrawable, commandBuffer: MTL4CommandBuffer) {
-        self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
+    func draw(in view: MTKView, computeEvent: MTLEvent, gpuFrameIndex: UInt64, accumulationTargets: [MTLTexture], depthTexture: MTLTexture?, motionTexture: MTLTexture?, diffuseAlbedoTexture: MTLTexture?, specularAlbedoTexture: MTLTexture?, normalTexture: MTLTexture?, roughnessTexture: MTLTexture?, drawable: CAMetalDrawable, commandBuffer: MTL4CommandBuffer) {
+        self.draw(in: view, computeEvent: computeEvent, gpuFrameIndex: gpuFrameIndex, accumulationTargets: accumulationTargets, depthTexture: depthTexture, motionTexture: motionTexture, diffuseAlbedoTexture: diffuseAlbedoTexture, specularAlbedoTexture: specularAlbedoTexture, normalTexture: normalTexture, roughnessTexture: roughnessTexture, drawable: drawable, commandBuffer: commandBuffer as MTL4CommandBuffer?)
     }
 }
