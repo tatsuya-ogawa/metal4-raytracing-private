@@ -101,7 +101,7 @@ class GameViewController: NSViewController {
         samplesLabel.font = NSFont.systemFont(ofSize: 12)
         
         let samplesPopup = NSPopUpButton()
-        samplesPopup.addItems(withTitles: ["1 - Fast", "2 - Balanced", "4 - Good", "8 - Best", "10 - High"])
+        samplesPopup.addItems(withTitles: ["1 - Fast", "2 - Balanced", "4 - Good", "8 - Best", "16 - High"])
         samplesPopup.selectItem(at: 1) // Default to 2
         samplesPopup.target = self
         samplesPopup.action = #selector(samplesChanged(_:))
@@ -219,7 +219,7 @@ class GameViewController: NSViewController {
         case 1: samplesPerPixel = 2
         case 2: samplesPerPixel = 4
         case 3: samplesPerPixel = 8
-        case 4: samplesPerPixel = 10
+        case 4: samplesPerPixel = 16
         default: samplesPerPixel = 4
         }
         renderer.samplesPerPixel = samplesPerPixel
@@ -475,7 +475,7 @@ class GameViewController: UIViewController {
         samplesLabel.textColor = .label
         samplesLabel.tag = 999 // To find and update later
         
-        let samplesSegmented = UISegmentedControl(items: ["1", "2", "4", "8", "10"])
+        let samplesSegmented = UISegmentedControl(items: ["1", "2", "4", "8", "16"])
         samplesSegmented.selectedSegmentIndex = 1 // Default to 2
         samplesSegmented.addTarget(self, action: #selector(samplesChanged(_:)), for: .valueChanged)
         
@@ -712,7 +712,7 @@ class GameViewController: UIViewController {
         case 1: samplesPerPixel = 2
         case 2: samplesPerPixel = 4
         case 3: samplesPerPixel = 8
-        case 4: samplesPerPixel = 10
+        case 4: samplesPerPixel = 16
         default: samplesPerPixel = 4
         }
         renderer?.samplesPerPixel = samplesPerPixel
